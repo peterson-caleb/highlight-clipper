@@ -1,0 +1,66 @@
+Highlight Clipper
+=================
+
+Marks highlights in a long video at high speed and exports one highlight reel
+with transitions and an optional music track. Everything runs on this PC. The
+video never uploads anywhere.
+
+One time setup (Windows 10/11, in a terminal)
+  winget install Python.Python.3.12
+  winget install Gyan.FFmpeg
+Close the terminal afterward so new windows pick up the PATH changes.
+Alternative to the ffmpeg install: put ffmpeg.exe and ffprobe.exe in this folder.
+
+Start
+  Double click "Start Highlight Clipper.bat", or drag a video file onto it.
+  The app opens in your browser at http://127.0.0.1:8765
+  Keep the black console window open while you work. Close it to stop.
+
+LiveBarn downloads
+  LiveBarn downloads come in 30 minute blocks, so one game is 2 or 3 files.
+  Click Join segments, select all the blocks for the game, check the order,
+  then Join and open. The join copies the video without re-encoding, so it is
+  fast and keeps full quality. The joined file saves next to the first block as
+  <name>_joined.mp4. It needs free disk space equal to the blocks' total size.
+  After a join, the joined video opens with purple dashed lines on the timeline
+  at each seam. Press R (or Review all seams) to play 5 s before and 5 s after
+  every seam at 1x. "Join point" flashes where the files meet. If the game
+  jumps or repeats there, the blocks were out of order: rejoin in the right order.
+
+Workflow
+  1. Open a video (Open video button, paste a path, or drag onto the .bat).
+  2. Play at 4x to 16x. Press M at each moment you want.
+     Each mark lands at playhead minus (reaction time x speed).
+  3. Review: arrow up/down selects a highlight, P previews it at 1x,
+     [ ] change seconds before, ; ' change seconds after, , . move the mark.
+  4. Pick transition, music track and volumes, then Export.
+  5. The reel saves next to the source video as <name>_highlights_<date>_<time>.mp4
+
+Reviewing the reel
+  Zoom strip (below the video): shows about 60 s around the playhead so clips
+  are readable on a full game. Mouse wheel zooms. Drag a clip's edge to trim it.
+  Whole video bar (thin, below that): click to jump anywhere.
+  Play button on a clip, or P: plays that clip at 1x.
+  Play all, or A: plays every clip back to back, instantly. Transitions are
+  approximated with a quick dip to black.
+  Render preview: makes a fast 540p version with the real transitions, fades
+  and music, then plays it in a popup. Export makes the full quality file.
+
+Keys
+  Space or K   play, pause            J / L        slower, faster
+  1 2 3 4 5    1x 2x 4x 8x 16x        M            mark highlight
+  Left/Right   5 s (Shift: 1 s)       Up/Down      select highlight
+  P            play selected clip     X            include, exclude
+  A            play all clips         R            review seams
+  [ ]          before -/+ 0.5 s       ; '          after -/+ 0.5 s
+  , .          move mark -/+ 0.5 s    Del          delete (Ctrl+Z undo)
+
+Files
+  Marks autosave to <video>.highlights.json next to the video, so you can close
+  the app and pick up later. Delete that file to start over.
+
+Notes
+  Chrome mutes audio above 4x. That is a browser limit.
+  Export re-encodes each clip (frame accurate), then joins them. Expect roughly
+  1 to 3 minutes for a 3 to 5 minute reel at 1080p on a recent desktop CPU.
+  Music loops if shorter than the reel and fades out over the last 2 s.

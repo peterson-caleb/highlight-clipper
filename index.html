@@ -1,0 +1,994 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Highlight Clipper</title>
+<style>
+:root{--bg:#111418;--panel:#1a1f25;--line:#2a313a;--text:#e6e9ee;--mute:#8b95a3;--acc:#3fa7ff;--warn:#ffb020;--bad:#ff5a5a;--ok:#39c977;--seam:#c77dff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 "Segoe UI",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+header input{flex:1;min-width:200px}
+input,button,select{font:inherit;color:var(--text);background:#0e1115;border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+button{cursor:pointer;background:#232a33}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);color:#04111f;border-color:var(--acc);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+input[type=checkbox]{width:16px;height:16px;padding:0}
+main{flex:1;display:grid;grid-template-columns:1fr 440px;min-height:0}
+#left{display:flex;flex-direction:column;min-width:0;padding:10px;gap:6px}
+#vwrap{flex:1;min-height:0;background:#000;border-radius:8px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
+video{max-width:100%;max-height:100%}
+#dip{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
+#flash{position:absolute;top:12px;left:12px;background:var(--acc);color:#04111f;font-weight:700;padding:6px 10px;border-radius:6px;opacity:0;transition:opacity .5s;pointer-events:none}
+#hud{position:absolute;top:12px;right:12px;background:#000b;padding:4px 10px;border-radius:6px;font:600 18px Consolas,ui-monospace,monospace;pointer-events:none}
+#empty{position:absolute;color:var(--mute);text-align:center;padding:20px}
+#bar{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.rate{min-width:44px;padding:5px 6px}
+.rate.on{background:var(--acc);color:#04111f;border-color:var(--acc)}
+#time{font-family:Consolas,ui-monospace,monospace;margin-left:auto;color:var(--mute)}
+#zoom{width:100%;height:70px;display:block;border:1px solid var(--line);border-radius:6px;background:#0e1115;touch-action:none}
+#tl{position:relative;height:22px;background:#0e1115;border:1px solid var(--line);border-radius:6px;cursor:pointer;overflow:hidden}
+#tl .seg{position:absolute;top:4px;height:12px;min-width:3px;background:#3fa7ff88;border-radius:2px;pointer-events:none}
+#tl .seg.sel{background:var(--warn)}
+#tl .seg.off{background:#8b95a355}
+#tl .seam{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed var(--seam);pointer-events:none}
+#tl .win{position:absolute;top:0;bottom:0;background:#ffffff14;border-left:1px solid #fff4;border-right:1px solid #fff4;pointer-events:none}
+#ph{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);pointer-events:none}
+.tlabel{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin:-2px 2px 0}
+#keys{display:grid;grid-template-columns:repeat(4,1fr);gap:1px 14px;font-size:11.5px;color:var(--mute)}
+kbd{background:#0e1115;border:1px solid var(--line);border-radius:4px;padding:0 4px;font:11px Consolas,ui-monospace,monospace;color:var(--text)}
+#right{border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+details.sec,section{padding:8px 12px;border-bottom:1px solid var(--line)}
+summary{cursor:pointer;font-size:12px;color:var(--mute)}
+details[open]>summary{margin-bottom:8px}
+.grid{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;align-items:center}
+.grid input[type=number]{width:80px}
+.row{display:flex;gap:6px;align-items:center}
+#seambar{padding:8px 12px;border-bottom:1px solid var(--line);background:#221a2c}
+#seambar .row{flex-wrap:wrap;margin-top:6px}
+#listhead{padding:5px 12px;font-size:12px;color:var(--mute);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:6px}
+#listhead button{padding:2px 8px;font-size:12px}
+.mg{display:flex;gap:8px;align-items:flex-start;padding:8px;border:1px solid var(--line);border-radius:6px}
+.mg input{margin-top:2px}
+#list{flex:1;overflow:auto;padding:6px 8px;min-height:120px}
+.clip{border:1px solid var(--line);border-radius:7px;padding:5px 7px;margin-bottom:4px;background:#141920;cursor:pointer}
+.clip.sel{border-color:var(--warn);background:#1c2027;cursor:default}
+.clip.off{opacity:.5}
+.clip .num{font-weight:700;min-width:28px}
+.clip .t{font-family:Consolas,ui-monospace,monospace;cursor:pointer;text-decoration:underline dotted}
+.clip input.label{flex:1;min-width:0;padding:2px 6px;background:transparent;border-color:transparent}
+.clip.sel input.label,.clip input.label:focus{background:#0e1115;border-color:var(--line)}
+.clip .dur{font-size:12px;color:var(--mute);min-width:44px;text-align:right}
+.clip input[type=number]{width:60px;padding:3px 6px}
+.clip button{padding:2px 7px}
+.clip:not(.sel) .edit{display:none}
+.edit{margin-top:6px}
+.sum{color:var(--mute);font-size:12px;margin-top:4px}
+.badge{color:var(--warn)}
+.small{font-size:12px;color:var(--mute)}
+#reel{padding:10px 12px;border-top:1px solid var(--line);background:#161a20}
+#prog{height:6px;background:#0e1115;border-radius:4px;overflow:hidden;margin-top:6px}
+#prog>div{height:100%;width:0;background:var(--ok);transition:width .3s}
+.err{color:var(--bad);white-space:pre-wrap;font-size:12px}
+#ffwarn{padding:8px 12px;background:#3a1515}
+.modal{position:fixed;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;z-index:10}
+.modal[hidden]{display:none}
+.mbox{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;width:680px;max-width:95vw;display:flex;flex-direction:column;gap:10px}
+.mbox h3{margin:0;font-size:15px}
+#prevp .mbox{width:min(1100px,95vw)}
+#pv{width:100%;max-height:70vh;background:#000;border-radius:6px}
+#jlist{max-height:50vh;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.jrow{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line)}
+.jrow:last-child{border-bottom:0}
+.jrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jrow button{padding:2px 7px}
+.jprog{height:8px;background:#0e1115;border-radius:4px;overflow:hidden}
+.jprog>div{height:100%;width:0;background:var(--ok);transition:width .3s}
+</style>
+</head>
+<body>
+<header>
+  <button id="btnBrowse">Open video</button>
+  <button id="btnJoin" title="Join LiveBarn 30 minute downloads into one file">Join segments</button>
+  <input id="path" type="text" placeholder="or paste a video path here and press Enter">
+  <span id="vinfo" class="small"></span>
+</header>
+<div id="ffwarn" class="err" hidden>ffmpeg was not found. Open a terminal, run <b>winget install Gyan.FFmpeg</b>, then close and restart Highlight Clipper. Playback and marking still work, export will not.</div>
+<main>
+  <div id="left">
+    <div id="vwrap">
+      <video id="v" preload="auto"></video>
+      <div id="dip"></div>
+      <div id="empty">Open a video to start.<br>You can also drag a video file onto <b>Start Highlight Clipper.bat</b>.</div>
+      <div id="flash"></div>
+      <div id="hud">1x</div>
+    </div>
+    <div id="bar">
+      <button id="btnPlay">Play</button>
+      <span id="rates"></span>
+      <button id="btnMark" class="primary">Mark (M)</button>
+      <span id="time">0:00.0 / 0:00.0</span>
+    </div>
+    <canvas id="zoom" title="Zoomed view around the playhead. Drag clip edges to trim. Mouse wheel zooms."></canvas>
+    <div id="tl" title="Whole video. Click to jump."><div id="ph"></div></div>
+    <div class="tlabel"><span>Whole video</span><span id="zlabel"></span></div>
+    <div id="keys">
+      <div><kbd>Space</kbd> play, pause</div>
+      <div><kbd>J</kbd> <kbd>L</kbd> slower, faster</div>
+      <div><kbd>1</kbd>..<kbd>5</kbd> 1x 2x 4x 8x 16x</div>
+      <div><kbd>M</kbd> mark highlight</div>
+      <div><kbd>&larr;</kbd><kbd>&rarr;</kbd> 5 s, <kbd>Shift</kbd> 1 s</div>
+      <div><kbd>&uarr;</kbd><kbd>&darr;</kbd> select clip</div>
+      <div><kbd>P</kbd> play selected clip</div>
+      <div><kbd>A</kbd> play all clips</div>
+      <div><kbd>[</kbd><kbd>]</kbd> before &minus;/+ 0.5 s</div>
+      <div><kbd>;</kbd><kbd>'</kbd> after &minus;/+ 0.5 s</div>
+      <div><kbd>,</kbd><kbd>.</kbd> move mark 0.5 s</div>
+      <div><kbd>X</kbd> include, exclude</div>
+      <div><kbd>Del</kbd> delete</div>
+      <div><kbd>Ctrl</kbd>+<kbd>Z</kbd> undo, <kbd>Ctrl</kbd>+<kbd>Y</kbd> redo</div>
+      <div><kbd>R</kbd> review seams</div>
+      <div>Wheel on strip: zoom</div>
+      <div>Drag clip edges to trim</div>
+    </div>
+  </div>
+  <div id="right">
+    <details class="sec" id="defs">
+      <summary id="defsum"></summary>
+      <div class="grid">
+        <label for="dPre">Seconds before mark</label><input id="dPre" type="number" step="0.5" min="0">
+        <label for="dPost">Seconds after mark</label><input id="dPost" type="number" step="0.5" min="0">
+        <label for="dReact">Reaction time (s)</label><input id="dReact" type="number" step="0.05" min="0">
+      </div>
+      <div class="small" style="margin-top:6px">Each mark lands at playhead minus reaction time &times; playback speed, so marks stay on the moment at 8x.</div>
+    </details>
+    <div id="seambar" hidden></div>
+    <div id="listhead"><span id="headtxt"></span><span style="flex:1"></span>
+      <button id="btnUndo" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button><button id="btnRedo" title="Redo (Ctrl+Y)" disabled>Redo &#8631;</button></div>
+    <div id="list"></div>
+    <div id="reel">
+      <div class="row">
+        <button id="btnPlayAll" title="Play every clip back to back here, instantly. Transitions are approximate.">Play all (A)</button>
+        <button id="btnRender" title="Render a fast low res version with the real transitions and music">Render preview</button>
+        <span style="flex:1"></span>
+        <button id="btnExport" class="primary">Export</button>
+        <button id="btnCancel" hidden>Cancel</button>
+      </div>
+      <details id="expdet" style="margin-top:8px">
+        <summary id="expsum"></summary>
+        <div class="grid">
+          <label for="trans">Transition</label>
+          <select id="trans"><option value="fade">Crossfade</option><option value="fadeblack">Dip to black</option><option value="cut">Hard cut</option></select>
+          <label for="fade">Transition length (s)</label><input id="fade" type="number" step="0.1" min="0">
+          <label for="ends">Fade in and out at ends</label><input id="ends" type="checkbox">
+          <label for="overlap">When clips overlap</label>
+          <div class="row"><select id="overlap"><option value="ask">Ask me</option><option value="merge">Always merge</option><option value="separate">Keep separate</option></select>
+            <button id="btnForget" title="Forget remembered merge choices for this video">Reset choices</button></div>
+          <label>Music track</label>
+          <div class="row"><button id="btnMusic">Choose</button><span id="mname" class="small" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">none</span><button id="btnMusicClear">Remove</button></div>
+          <label for="mvol">Music volume</label><div class="row"><input id="mvol" type="range" min="0" max="150" step="5"><span id="mvolv" class="small"></span></div>
+          <label for="gvol">Game audio volume</label><div class="row"><input id="gvol" type="range" min="0" max="150" step="5"><span id="gvolv" class="small"></span></div>
+        </div>
+      </details>
+      <div id="estat" class="small" style="margin-top:6px"></div>
+      <div id="prog"><div></div></div>
+      <div id="eout" style="margin-top:6px"></div>
+    </div>
+  </div>
+</main>
+
+<div id="joinp" class="modal" hidden>
+  <div class="mbox">
+    <h3>Join segments into one video</h3>
+    <div class="small">Add the 30 minute downloads for one game. They join in the order shown with no re-encoding, so quality stays the same. The joined file saves next to the first segment, then opens here with its seams marked for review.</div>
+    <div id="jlist"></div>
+    <div id="jtot" class="small"></div>
+    <div class="row"><button id="jAdd">Add files</button><button id="jClear">Clear</button><span style="flex:1"></span><button id="jClose">Close</button><button id="jGo" class="primary">Join and open</button></div>
+    <div id="jstat" class="small"></div>
+    <div class="jprog"><div></div></div>
+  </div>
+</div>
+
+<div id="mergep" class="modal" hidden>
+  <div class="mbox">
+    <h3>Some clips overlap</h3>
+    <div class="small">Merging turns overlapping clips into one continuous clip. Keeping them separate plays the shared footage twice, with a transition between. Uncheck any you want kept separate.</div>
+    <div id="mglist" style="display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto"></div>
+    <label class="small"><input type="checkbox" id="mgRemember" checked> Remember these choices for this video</label>
+    <div class="row"><span style="flex:1"></span><button id="mgCancel">Cancel</button><button id="mgGo" class="primary">Continue</button></div>
+  </div>
+</div>
+
+<div id="prevp" class="modal" hidden>
+  <div class="mbox">
+    <div class="row"><h3 style="flex:1">Reel preview</h3><span class="small" id="pinfo"></span><button id="pClose">Close</button></div>
+    <video id="pv" controls></video>
+    <div class="small">Low resolution render with the real transitions, fades and music. Export makes the full quality file with the same timing.</div>
+    <div class="row"><span style="flex:1"></span><button id="pExport" class="primary">Export full quality</button></div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const v = $('#v');
+const RATES = [0.5, 1, 2, 3, 4, 6, 8, 12, 16];
+const DIGIT_RATES = {1: 1, 2: 2, 3: 4, 4: 8, 5: 16};
+const SEAM_WIN = 5;                  // seconds played either side of a seam
+const TRANS_NAMES = {fade: 'Crossfade', fadeblack: 'Dip to black', cut: 'Hard cut'};
+
+let info = null;          // opened video (server probe)
+let clips = [];           // {id, t, pre, post, label, on}
+let sel = -1;
+let music = '';
+let seams = [];           // join points in a joined video: {t, from, to}
+let rate = 1;
+let win = null;           // windowed playback: {end, rate, marker, queue, dip}
+let nextId = 1;
+let undoStack = [];
+let zoomW = 60;           // seconds shown in the zoom strip
+let drag = null;          // zoom strip edge drag: {i, edge, a, b}
+let defaults = {pre: 8, post: 4, react: 0.3};
+let exp = {trans: 'fade', fade: 0.5, ends: true, overlap: 'ask', mvol: 0.9, gvol: 0.35};
+let mergeChoices = {};    // remembered merge decisions, keyed by the marks in an overlap group
+let redoStack = [];
+
+function lsGet(k){ try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch(e){ return {}; } }
+function lsSet(k, o){ try { localStorage.setItem(k, JSON.stringify(o)); } catch(e){} }
+Object.assign(defaults, lsGet('hlclip.defaults'));
+Object.assign(exp, lsGet('hlclip.export'));
+if (!['ask', 'merge', 'separate'].includes(exp.overlap)) exp.overlap = 'ask';
+delete exp.merge;
+zoomW = lsGet('hlclip.view').zoomW || 60;
+
+async function api(path, body){
+  const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({error: 'Bad response from server'}));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+function fmt(t){
+  if (!isFinite(t) || t < 0) t = 0;
+  t = Math.floor(t * 10 + 1e-6) / 10;
+  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = (t % 60).toFixed(1).padStart(4, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+function fmtTick(t){
+  t = Math.round(t);
+  const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = String(t % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const dur = () => (info && info.duration) || v.duration || 0;
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const rng = c => [Math.max(0, c.t - c.pre), Math.min(dur(), c.t + c.post)];
+const sortClips = () => clips.sort((a, b) => a.t - b.t);
+const modalOpen = () => !$('#joinp').hidden || !$('#prevp').hidden || !$('#mergep').hidden;
+
+let flashT = null;
+function flash(msg){
+  const f = $('#flash'); f.textContent = msg; f.style.opacity = 1;
+  clearTimeout(flashT); flashT = setTimeout(() => f.style.opacity = 0, 1000);
+}
+function dip(){
+  const d = $('#dip');
+  d.style.transition = 'none'; d.style.opacity = 1; void d.offsetWidth;
+  d.style.transition = 'opacity .45s'; d.style.opacity = 0;
+}
+
+// ------------------------------------------------------------------ persistence
+let saveT = null;
+function projectData(){
+  return {version: 1, clips: clips.map(({t, pre, post, label, on}) => ({t, pre, post, label, on})), music, export: exp, seams, mergeChoices};
+}
+function save(){
+  if (!info) return;
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    saveT = null;
+    api('/api/project', {path: info.path, data: projectData()}).catch(e => flash('Save failed: ' + e.message));
+  }, 400);
+}
+async function saveNow(){
+  if (saveT && info) { clearTimeout(saveT); saveT = null; await api('/api/project', {path: info.path, data: projectData()}).catch(() => {}); }
+}
+window.addEventListener('pagehide', () => {
+  if (saveT && info) fetch('/api/project', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({path: info.path, data: projectData()})});
+});
+
+// ------------------------------------------------------------------ open video
+async function openVideo(p){
+  if (!p) return;
+  try {
+    await saveNow();
+    const j = await api('/api/open', {path: p});
+    info = j;
+    $('#path').value = j.path;
+    $('#empty').hidden = true;
+    v.src = '/media?path=' + encodeURIComponent(j.path);
+    const pr = j.project || {};
+    clips = (pr.clips || []).map((c, i) => ({id: i + 1, t: +c.t || 0, pre: +c.pre || 0, post: +c.post || 0, label: c.label || '', on: c.on !== false}));
+    nextId = clips.length + 1;
+    sortClips();
+    music = pr.music || '';
+    seams = Array.isArray(pr.seams) ? pr.seams : [];
+    if (pr.export) Object.assign(exp, pr.export);
+    if (!['ask', 'merge', 'separate'].includes(exp.overlap)) exp.overlap = 'ask';
+    delete exp.merge;
+    mergeChoices = pr.mergeChoices || {};
+    sel = clips.length ? 0 : -1;
+    undoStack = []; redoStack = []; updateUndoUI();
+    $('#vinfo').textContent = `${j.width}x${j.height} ${j.vcodec}, ${fmt(j.duration)}${j.has_audio ? '' : ', no audio'}`;
+    document.title = j.name + ' | Highlight Clipper';
+    loadExpUI(); renderAll(); setRate(1);
+  } catch (e) {
+    alert('Could not open video:\n' + e.message);
+  }
+}
+v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; renderTimeline(); });
+v.addEventListener('error', () => {
+  if (v.getAttribute('src')) alert('The browser cannot play this file. H.264 MP4 works best.');
+});
+
+// ------------------------------------------------------------------ playback
+function setRate(r){
+  rate = r;
+  v.defaultPlaybackRate = r;
+  v.playbackRate = r;
+  $('#hud').textContent = r + 'x';
+  document.querySelectorAll('.rate').forEach(b => b.classList.toggle('on', +b.dataset.r === r));
+}
+function stepRate(d){
+  let i = RATES.findIndex(x => x >= rate); if (i < 0) i = RATES.length - 1;
+  setRate(RATES[clamp(i + d, 0, RATES.length - 1)]);
+}
+function endWindows(){ if (win) { const r = win.rate; win = null; setRate(r); } }
+function togglePlay(){ if (!info) return; if (v.paused) v.play().catch(() => {}); else v.pause(); }
+function seek(t){ if (!info) return; endWindows(); v.currentTime = clamp(t, 0, dur()); }
+v.addEventListener('play', () => $('#btnPlay').textContent = 'Pause');
+v.addEventListener('pause', () => { $('#btnPlay').textContent = 'Play'; endWindows(); });
+
+// Play windows at 1x back to back. Each: {start, end, label, marker?}
+function playWindows(wins, withDip){
+  if (!info || !wins.length) return;
+  const keep = win ? win.rate : rate;
+  win = null;
+  const w = wins[0];
+  v.currentTime = w.start;
+  v.playbackRate = 1;
+  $('#hud').textContent = w.label;
+  win = {end: w.end, rate: keep, marker: w.marker, queue: wins.slice(1), dip: !!withDip};
+  if (withDip) dip();
+  v.play().catch(() => {});
+}
+function playClip(i){
+  const c = clips[i]; if (!c) return;
+  const [s, e] = rng(c);
+  playWindows([{start: s, end: e, label: `Clip #${i + 1}`}]);
+}
+async function playAll(){
+  const r = await resolveRanges(); if (!r) return;
+  if (!r.length) return flash('No clips to play');
+  playWindows(r.map(([s, e], k) => ({start: s, end: e, label: `Reel ${k + 1} of ${r.length}`})), exp.trans !== 'cut');
+}
+function seamWindow(k){
+  const s = seams[k];
+  return {start: Math.max(0, s.t - SEAM_WIN), end: Math.min(dur(), s.t + SEAM_WIN), label: `Seam ${k + 1} of ${seams.length}`, marker: s.t};
+}
+function reviewSeams(k){
+  if (!seams.length) return flash('No seams. This video was not joined here.');
+  playWindows(k === undefined ? seams.map((_, i) => seamWindow(i)) : [seamWindow(k)]);
+}
+
+function loop(){
+  const D = dur();
+  if (D) $('#ph').style.left = (v.currentTime / D * 100) + '%';
+  $('#time').textContent = `${fmt(v.currentTime)} / ${fmt(D)}`;
+  if (win) {
+    if (win.marker != null && v.currentTime >= win.marker) { flash('Join point: ' + $('#hud').textContent); win.marker = null; }
+    if (v.currentTime >= win.end) {
+      const nx = win.queue && win.queue.shift();
+      if (nx) {
+        v.currentTime = nx.start; win.end = nx.end; win.marker = nx.marker; $('#hud').textContent = nx.label;
+        if (win.dip) dip();
+      } else v.pause();
+    }
+  }
+  drawZoom();
+  requestAnimationFrame(loop);
+}
+
+// ------------------------------------------------------------------ highlights
+function select(i, andSeek){
+  if (i < 0 || i >= clips.length) return;
+  sel = i; markSelCard(); renderTimeline(); scrollSel();
+  if (andSeek) seek(rng(clips[i])[0]);
+}
+function mark(){
+  if (!info) return;
+  let t = v.currentTime;
+  if (!v.paused && !win) t -= defaults.react * v.playbackRate;
+  t = clamp(t, 0, dur());
+  const c = {id: nextId++, t, pre: defaults.pre, post: defaults.post, label: '', on: true};
+  pushUndo(); clips.push(c); sortClips(); sel = clips.indexOf(c);
+  renderAll(); scrollSel(); save();
+  flash('Marked ' + fmt(t));
+}
+// ---- undo / redo: snapshots of the clip list
+let lastUndoKey = '', lastUndoAt = 0;
+const snap = () => ({clips: clips.map(c => ({...c})), sel});
+function pushUndo(key){
+  const now = Date.now();
+  if (key && key === lastUndoKey && now - lastUndoAt < 1500) { lastUndoAt = now; return; }  // coalesce typing
+  lastUndoKey = key || ''; lastUndoAt = now;
+  undoStack.push(snap()); if (undoStack.length > 300) undoStack.shift();
+  redoStack = []; updateUndoUI();
+}
+function restoreSnap(s){
+  clips = s.clips.map(c => ({...c}));
+  sel = clips.length ? clamp(s.sel, 0, clips.length - 1) : -1;
+  lastUndoKey = '';
+  renderAll(); drawZoom(true); save(); updateUndoUI();
+}
+function undo(){
+  const s = undoStack.pop(); if (!s) return flash('Nothing to undo');
+  redoStack.push(snap()); restoreSnap(s); flash('Undo');
+}
+function redo(){
+  const s = redoStack.pop(); if (!s) return flash('Nothing to redo');
+  undoStack.push(snap()); restoreSnap(s); flash('Redo');
+}
+function updateUndoUI(){
+  $('#btnUndo').disabled = !undoStack.length; $('#btnRedo').disabled = !redoStack.length;
+}
+function delClip(i){
+  const c = clips[i]; if (!c) return;
+  pushUndo(); clips.splice(i, 1);
+  sel = clips.length ? clamp(i, 0, clips.length - 1) : -1;
+  renderAll(); save(); flash('Deleted, Ctrl+Z to undo');
+}
+function nudge(i, d){
+  const c = clips[i]; if (!c) return;
+  pushUndo('nudge:' + c.id);
+  c.t = clamp(c.t + d, 0, dur()); sortClips(); sel = clips.indexOf(c);
+  renderAll(); save(); seek(c.t);
+}
+function adj(f, d){
+  const c = clips[sel]; if (!c) return;
+  pushUndo(f + ':' + c.id);
+  c[f] = Math.max(0, Math.round((c[f] + d) * 100) / 100);
+  renderAll(); save();
+}
+function scrollSel(){
+  const el = document.querySelector(`.clip[data-i="${sel}"]`);
+  if (el) el.scrollIntoView({block: 'nearest'});
+}
+// clip id -> what happens to its overlap at export
+function overlapIds(){
+  const m = new Map();
+  for (const g of overlapGroups()) {
+    if (g.length < 2) continue;
+    const k = groupKey(g);
+    const d = exp.overlap === 'merge' ? 'will merge' : exp.overlap === 'separate' ? 'kept separate'
+      : k in mergeChoices ? (mergeChoices[k] ? 'will merge (your choice)' : 'kept separate (your choice)') : 'you choose at export';
+    g.forEach(x => m.set(x.c.id, d));
+  }
+  return m;
+}
+// Overlap groups: runs of included clips whose windows overlap, in time order.
+function overlapGroups(){
+  const on = clips.map((c, i) => ({c, i, r: rng(c)})).filter(x => x.c.on && x.r[1] - x.r[0] >= 0.2).sort((a, b) => a.r[0] - b.r[0]);
+  const groups = []; let cur = null, end = -1;
+  for (const x of on) {
+    if (cur && x.r[0] < end) { cur.push(x); end = Math.max(end, x.r[1]); }
+    else { cur = [x]; groups.push(cur); end = x.r[1]; }
+  }
+  return groups;
+}
+const groupKey = g => g.map(x => x.c.t.toFixed(1)).join('|');
+// decide(g) -> true to merge a multi clip group
+function rangesFor(decide){
+  const out = [];
+  for (const g of overlapGroups()) {
+    if (g.length > 1 && decide(g)) out.push([g[0].r[0], Math.max(...g.map(x => x.r[1]))]);
+    else g.forEach(x => out.push([x.r[0], x.r[1]]));
+  }
+  return out;
+}
+// Estimate for the header, without asking
+function exportRanges(){
+  return rangesFor(g => exp.overlap === 'merge' || (exp.overlap === 'ask' && mergeChoices[groupKey(g)] !== false));
+}
+// Ranges for playback or export, asking about overlaps when set to ask. Null means cancelled.
+async function resolveRanges(){
+  const multi = overlapGroups().filter(g => g.length > 1);
+  if (!multi.length || exp.overlap === 'merge') return rangesFor(() => true);
+  if (exp.overlap === 'separate') return rangesFor(() => false);
+  const unknown = multi.filter(g => !(groupKey(g) in mergeChoices));
+  if (unknown.length) {
+    const flags = await askMerge(unknown);
+    if (!flags) return null;
+    if (flags.remember) { unknown.forEach((g, k) => mergeChoices[groupKey(g)] = flags.merge[k]); save(); renderHead(); updateSums(); }
+    else { const temp = new Map(unknown.map((g, k) => [groupKey(g), flags.merge[k]])); return rangesFor(g => temp.has(groupKey(g)) ? temp.get(groupKey(g)) : mergeChoices[groupKey(g)] !== false); }
+  }
+  return rangesFor(g => mergeChoices[groupKey(g)] !== false);
+}
+let mergeResolve = null;
+function askMerge(groups){
+  $('#mglist').innerHTML = groups.map((g, k) => {
+    const names = g.map(x => `#${x.i + 1}${x.c.label ? ' ' + esc(x.c.label) : ''}`).join(' + ');
+    const s = g[0].r[0], e = Math.max(...g.map(x => x.r[1]));
+    let shared = 0; for (let n = 1; n < g.length; n++) shared += Math.max(0, Math.min(g[n - 1].r[1], g[n].r[1]) - g[n].r[0]);
+    return `<label class="mg"><input type="checkbox" data-k="${k}" checked><div><div>Merge ${names}</div>
+      <div class="small">${shared.toFixed(1)} s of shared footage. Merged: one clip, ${fmt(s)} to ${fmt(e)} (${(e - s).toFixed(1)} s).</div></div></label>`;
+  }).join('');
+  $('#mergep').hidden = false; v.pause();
+  return new Promise(res => { mergeResolve = res; });
+}
+function closeMerge(result){
+  $('#mergep').hidden = true;
+  if (mergeResolve) { const r = mergeResolve; mergeResolve = null; r(result); }
+}
+$('#mgCancel').onclick = () => closeMerge(null);
+$('#mgGo').onclick = () => closeMerge({
+  merge: [...document.querySelectorAll('#mglist input[data-k]')].map(x => x.checked),
+  remember: $('#mgRemember').checked});
+function sumText(c, how){
+  const [s, e] = rng(c);
+  return `Plays ${fmt(s)} to ${fmt(e)}` + (how ? ` <span class="badge">overlaps, ${how}</span>` : '');
+}
+
+// ------------------------------------------------------------------ rendering
+function renderAll(){ renderList(); renderTimeline(); renderHead(); renderSeams(); }
+
+function renderList(){
+  const ov = overlapIds();
+  $('#list').innerHTML = clips.map((c, i) => {
+    const [s, e] = rng(c);
+    return `<div class="clip ${i === sel ? 'sel' : ''} ${c.on ? '' : 'off'}" data-i="${i}">
+      <div class="row">
+        <input type="checkbox" data-f="on" ${c.on ? 'checked' : ''} title="Include in reel (X)">
+        <span class="num">#${i + 1}</span>
+        <span class="t" data-act="seek" title="Jump to mark">${fmt(c.t)}</span>
+        <input class="label" data-f="label" placeholder="Label" value="${esc(c.label)}">
+        <span class="dur">${(e - s).toFixed(1)} s</span>
+        <button data-act="play" title="Play this clip (P)">&#9654;</button>
+      </div>
+      <div class="edit">
+        <div class="row">
+          <span class="small">Before</span><input type="number" step="0.5" min="0" data-f="pre" value="${c.pre}">
+          <span class="small">After</span><input type="number" step="0.5" min="0" data-f="post" value="${c.post}">
+          <span class="small" style="margin-left:4px">Mark</span>
+          <button data-act="nudge" data-d="-0.5" title="Move mark 0.5 s earlier (,)">&minus;0.5</button>
+          <button data-act="nudge" data-d="0.5" title="Move mark 0.5 s later (.)">+0.5</button>
+          <span style="flex:1"></span>
+          <button data-act="del" title="Delete (Del)">Delete</button>
+        </div>
+        <div class="sum">${sumText(c, ov.get(c.id))}</div>
+      </div>
+    </div>`;
+  }).join('') ||
+  `<div class="small" style="padding:12px">No highlights yet. Play the video fast and press <kbd>M</kbd> at each moment you want.</div>`;
+}
+function updateCard(i){
+  const el = document.querySelector(`.clip[data-i="${i}"]`); const c = clips[i]; if (!el || !c) return;
+  const [s, e] = rng(c);
+  el.querySelector('.dur').textContent = (e - s).toFixed(1) + ' s';
+  const pre = el.querySelector('[data-f="pre"]'), post = el.querySelector('[data-f="post"]');
+  if (document.activeElement !== pre) pre.value = c.pre;
+  if (document.activeElement !== post) post.value = c.post;
+}
+function updateSums(){
+  const ov = overlapIds();
+  document.querySelectorAll('.clip').forEach(el => {
+    const i = +el.dataset.i, c = clips[i]; if (!c) return;
+    el.querySelector('.sum').innerHTML = sumText(c, ov.get(c.id)); updateCard(i);
+  });
+}
+function markSelCard(){
+  document.querySelectorAll('.clip').forEach(el => el.classList.toggle('sel', +el.dataset.i === sel));
+}
+function renderTimeline(){
+  const tl = $('#tl');
+  tl.querySelectorAll('.seg,.seam').forEach(n => n.remove());
+  const D = dur(); if (!D) return;
+  const frag = document.createDocumentFragment();
+  seams.forEach(s => { const d = document.createElement('div'); d.className = 'seam'; d.style.left = (s.t / D * 100) + '%'; frag.append(d); });
+  clips.forEach((c, i) => {
+    const [s, e] = rng(c);
+    const seg = document.createElement('div');
+    seg.className = 'seg' + (i === sel ? ' sel' : '') + (c.on ? '' : ' off');
+    seg.style.left = (s / D * 100) + '%';
+    seg.style.width = ((e - s) / D * 100) + '%';
+    frag.append(seg);
+  });
+  tl.appendChild(frag);
+}
+function renderHead(){
+  const r = exportRanges();
+  const F = exp.trans === 'cut' ? 0 : exp.fade;
+  const tot = r.reduce((a, [s, e]) => a + e - s, 0) - Math.max(0, r.length - 1) * F;
+  $('#headtxt').textContent = clips.length
+    ? `${clips.length} highlights, ${r.length} clips in reel, about ${fmt(Math.max(0, tot))} long`
+    : 'Highlights';
+}
+function renderSeams(){
+  const bar = $('#seambar');
+  bar.hidden = !seams.length;
+  if (!seams.length) { bar.innerHTML = ''; return; }
+  bar.innerHTML = `<div class="small">Joined from ${seams.length + 1} segments. Check each seam runs in order with no repeat or jump.</div>
+    <div class="row"><button class="primary" data-k="all">Review all seams (R)</button>` +
+    seams.map((s, k) => `<button data-k="${k}" title="${esc(s.from)} into ${esc(s.to)}">Seam ${k + 1} at ${fmt(s.t)}</button>`).join('') + `</div>`;
+}
+$('#seambar').addEventListener('click', e => {
+  const k = e.target.dataset.k; if (k === undefined) return;
+  reviewSeams(k === 'all' ? undefined : +k);
+});
+
+// ------------------------------------------------------------------ zoom strip (canvas)
+const zc = $('#zoom'), zx = zc.getContext('2d');
+const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
+function zoomView(){
+  const D = dur();
+  const W = Math.min(zoomW, D || zoomW);
+  if (drag) return [drag.a, drag.b];
+  let a = clamp(v.currentTime - W / 2, 0, Math.max(0, D - W));
+  return [a, a + W];
+}
+let lastZoomKey = '';
+function drawZoom(force){
+  const D = dur();
+  const cssW = zc.clientWidth, cssH = zc.clientHeight, dpr = window.devicePixelRatio || 1;
+  const [a, b] = zoomView();
+  const key = [cssW, cssH, a.toFixed(3), b.toFixed(3), v.currentTime.toFixed(3), sel, clips.length, drag ? 1 : 0].join('|');
+  if (!force && key === lastZoomKey) return;
+  lastZoomKey = key;
+  if (zc.width !== Math.round(cssW * dpr) || zc.height !== Math.round(cssH * dpr)) { zc.width = Math.round(cssW * dpr); zc.height = Math.round(cssH * dpr); }
+  zx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  zx.clearRect(0, 0, cssW, cssH);
+  $('#zlabel').textContent = D ? `Zoom strip: ${fmtTick(b - a)} window (mouse wheel to change)` : '';
+  if (!D) return;
+  const X = t => (t - a) / (b - a) * cssW;
+  // ticks
+  const step = TICK_STEPS.find(s => (b - a) / s <= 10) || 3600;
+  zx.font = '11px Consolas, monospace'; zx.textBaseline = 'top';
+  for (let t = Math.ceil(a / step) * step; t <= b; t += step) {
+    const x = Math.round(X(t)) + 0.5;
+    zx.strokeStyle = '#2a313a'; zx.beginPath(); zx.moveTo(x, 0); zx.lineTo(x, cssH); zx.stroke();
+    zx.fillStyle = '#8b95a3'; zx.fillText(fmtTick(t), x + 3, 2);
+  }
+  // seams
+  zx.save(); zx.setLineDash([4, 3]); zx.strokeStyle = '#c77dff'; zx.lineWidth = 2;
+  seams.forEach(s => { if (s.t >= a && s.t <= b) { const x = X(s.t); zx.beginPath(); zx.moveTo(x, 0); zx.lineTo(x, cssH); zx.stroke(); } });
+  zx.restore();
+  // clips
+  const y0 = 18, h = cssH - 26;
+  clips.forEach((c, i) => {
+    const [s, e] = rng(c);
+    if (e < a || s > b) return;
+    const x1 = X(s), x2 = X(e), isSel = i === sel;
+    zx.fillStyle = !c.on ? '#8b95a333' : isSel ? '#ffb02055' : '#3fa7ff40';
+    zx.strokeStyle = !c.on ? '#8b95a388' : isSel ? '#ffb020' : '#3fa7ff';
+    zx.lineWidth = isSel ? 2 : 1;
+    zx.fillRect(x1, y0, x2 - x1, h); zx.strokeRect(x1 + 0.5, y0 + 0.5, x2 - x1 - 1, h - 1);
+    // edge handles
+    zx.fillStyle = isSel ? '#ffb020' : '#3fa7ff';
+    zx.fillRect(x1, y0, 5, h); zx.fillRect(x2 - 5, y0, 5, h);
+    // mark
+    const xm = X(c.t); zx.fillStyle = '#fff'; zx.fillRect(xm - 1, y0 - 3, 2, h + 6);
+    // label
+    zx.save(); zx.beginPath(); zx.rect(x1 + 7, y0, Math.max(0, x2 - x1 - 14), h); zx.clip();
+    zx.fillStyle = '#e6e9ee'; zx.font = '12px "Segoe UI", sans-serif'; zx.textBaseline = 'middle';
+    zx.fillText(`#${i + 1} ${c.label || ''}`, x1 + 9, y0 + h / 2);
+    zx.restore();
+  });
+  // playhead
+  const xp = X(v.currentTime); zx.fillStyle = '#ff5a5a'; zx.fillRect(xp - 1, 0, 2, cssH);
+}
+function zoomHit(ev){
+  const r = zc.getBoundingClientRect(); const x = ev.clientX - r.left;
+  const [a, b] = zoomView(); const t = a + x / r.width * (b - a);
+  const X = tt => (tt - a) / (b - a) * r.width;
+  const order = clips.map((_, i) => i).filter(i => i !== sel); if (sel >= 0) order.unshift(sel);
+  for (const i of order) {
+    const [s, e] = rng(clips[i]);
+    if (Math.abs(x - X(s)) <= 7) return {kind: 'edge', i, edge: 'start', t, a, b};
+    if (Math.abs(x - X(e)) <= 7) return {kind: 'edge', i, edge: 'end', t, a, b};
+  }
+  for (const i of order) { const [s, e] = rng(clips[i]); if (t >= s && t <= e) return {kind: 'clip', i, t}; }
+  return {kind: 'empty', t};
+}
+zc.addEventListener('pointerdown', ev => {
+  if (!info) return;
+  const h = zoomHit(ev);
+  if (h.kind === 'edge') {
+    endWindows(); v.pause();
+    pushUndo();
+    drag = {i: h.i, edge: h.edge, a: h.a, b: h.b};
+    zc.setPointerCapture(ev.pointerId);
+    if (sel !== h.i) { sel = h.i; markSelCard(); renderTimeline(); scrollSel(); }
+  } else if (h.kind === 'clip') { sel = h.i; markSelCard(); renderTimeline(); scrollSel(); seek(h.t); }
+  else seek(h.t);
+});
+zc.addEventListener('pointermove', ev => {
+  if (!drag) { if (info) zc.style.cursor = zoomHit(ev).kind === 'edge' ? 'ew-resize' : 'pointer'; return; }
+  const r = zc.getBoundingClientRect();
+  const t = drag.a + clamp((ev.clientX - r.left) / r.width, 0, 1) * (drag.b - drag.a);
+  const c = clips[drag.i];
+  if (drag.edge === 'start') { c.pre = Math.round(Math.max(0, c.t - clamp(t, 0, c.t)) * 10) / 10; v.currentTime = c.t - c.pre; }
+  else { c.post = Math.round(Math.max(0, clamp(t, c.t, dur()) - c.t) * 10) / 10; v.currentTime = c.t + c.post; }
+  updateCard(drag.i); renderTimeline(); renderHead(); drawZoom(true);
+});
+function endDrag(){
+  if (!drag) return;
+  drag = null; updateSums(); renderTimeline(); renderHead(); save();
+}
+zc.addEventListener('pointerup', endDrag);
+zc.addEventListener('pointercancel', endDrag);
+zc.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  zoomW = clamp(zoomW * (ev.deltaY > 0 ? 1.25 : 0.8), 10, 3600);
+  lsSet('hlclip.view', {zoomW}); drawZoom(true);
+}, {passive: false});
+window.addEventListener('resize', () => drawZoom(true));
+
+// ------------------------------------------------------------------ list + overview events
+$('#list').addEventListener('input', ev => {
+  const el = ev.target, f = el.dataset.f; if (!f) return;
+  const card = el.closest('.clip'); const i = +card.dataset.i; const c = clips[i]; if (!c) return;
+  pushUndo(f === 'on' ? '' : `${f}:${c.id}`);
+  if (f === 'label') c.label = el.value;
+  else if (f === 'on') { c.on = el.checked; card.classList.toggle('off', !c.on); }
+  else { const x = parseFloat(el.value); if (!isFinite(x) || x < 0) return; c[f] = x; }
+  if (sel !== i) { sel = i; markSelCard(); }
+  updateSums(); renderTimeline(); renderHead(); drawZoom(true); save();
+});
+$('#list').addEventListener('click', ev => {
+  const card = ev.target.closest('.clip'); if (!card) return;
+  const i = +card.dataset.i;
+  const act = ev.target.dataset.act;
+  if (sel !== i) { sel = i; markSelCard(); renderTimeline(); if (!act && ev.target.tagName !== 'INPUT') seek(rng(clips[i])[0]); }
+  if (act === 'seek') seek(clips[i].t);
+  else if (act === 'play') playClip(i);
+  else if (act === 'del') delClip(i);
+  else if (act === 'nudge') nudge(i, parseFloat(ev.target.dataset.d));
+});
+$('#tl').addEventListener('click', ev => {
+  const D = dur(); if (!D) return;
+  const r = ev.currentTarget.getBoundingClientRect();
+  const t = (ev.clientX - r.left) / r.width * D;
+  const tol = 4 / r.width * D;  // 4 px of slack so thin clips are clickable
+  const i = clips.findIndex(c => { const [s, e] = rng(c); return t >= s - tol && t <= e + tol; });
+  if (i >= 0) { sel = i; markSelCard(); renderTimeline(); scrollSel(); }
+  seek(t);
+});
+
+// ------------------------------------------------------------------ keyboard
+document.addEventListener('keydown', ev => {
+  if (modalOpen()) {
+    if (ev.key === 'Escape') { $('#joinp').hidden = true; closePreview(); if (!$('#mergep').hidden) closeMerge(null); }
+    if (ev.key === 'Enter' && !$('#mergep').hidden) closeMerge({merge: [...document.querySelectorAll('#mglist input[data-k]')].map(x => x.checked), remember: $('#mgRemember').checked});
+    return;
+  }
+  const tag = ev.target.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
+    if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target.id !== 'path')) ev.target.blur();
+    return;
+  }
+  const lk = ev.key.toLowerCase();
+  if ((ev.ctrlKey || ev.metaKey) && (lk === 'y' || (lk === 'z' && ev.shiftKey))) { redo(); ev.preventDefault(); return; }
+  if ((ev.ctrlKey || ev.metaKey) && lk === 'z') { undo(); ev.preventDefault(); return; }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const k = ev.key; let handled = true;
+  switch (k) {
+    case ' ': case 'k': case 'K': togglePlay(); break;
+    case 'l': case 'L': stepRate(1); break;
+    case 'j': case 'J': stepRate(-1); break;
+    case 'm': case 'M': mark(); break;
+    case 'ArrowLeft': seek(v.currentTime - (ev.shiftKey ? 1 : 5)); break;
+    case 'ArrowRight': seek(v.currentTime + (ev.shiftKey ? 1 : 5)); break;
+    case 'ArrowUp': if (clips.length) select(clamp(sel - 1, 0, clips.length - 1), true); break;
+    case 'ArrowDown': if (clips.length) select(clamp(sel + 1, 0, clips.length - 1), true); break;
+    case 'p': case 'P': if (sel >= 0) playClip(sel); break;
+    case 'a': case 'A': playAll(); break;
+    case 'r': case 'R': reviewSeams(); break;
+    case 'Delete': case 'Backspace': if (sel >= 0) delClip(sel); break;
+    case '[': adj('pre', -0.5); break;
+    case ']': adj('pre', 0.5); break;
+    case ';': adj('post', -0.5); break;
+    case "'": adj('post', 0.5); break;
+    case ',': if (sel >= 0) nudge(sel, -0.5); break;
+    case '.': if (sel >= 0) nudge(sel, 0.5); break;
+    case 'x': case 'X': if (sel >= 0) { pushUndo(); clips[sel].on = !clips[sel].on; renderAll(); save(); } break;
+    default:
+      if (DIGIT_RATES[k]) { endWindows(); setRate(DIGIT_RATES[k]); } else handled = false;
+  }
+  if (handled) ev.preventDefault();
+});
+
+// ------------------------------------------------------------------ settings UI
+function defSummary(){ $('#defsum').textContent = `New marks: ${defaults.pre} s before, ${defaults.post} s after, ${defaults.react} s reaction`; }
+function loadDefaultsUI(){
+  defSummary();
+  $('#dPre').value = defaults.pre; $('#dPost').value = defaults.post; $('#dReact').value = defaults.react;
+}
+[['#dPre', 'pre'], ['#dPost', 'post'], ['#dReact', 'react']].forEach(([id, k]) => {
+  $(id).addEventListener('input', e => {
+    const x = parseFloat(e.target.value); if (!isFinite(x) || x < 0) return;
+    defaults[k] = x; lsSet('hlclip.defaults', defaults); defSummary();
+  });
+});
+function loadExpUI(){
+  $('#trans').value = exp.trans; $('#fade').value = exp.fade;
+  $('#ends').checked = exp.ends; $('#overlap').value = exp.overlap;
+  $('#mvol').value = Math.round(exp.mvol * 100); $('#gvol').value = Math.round(exp.gvol * 100);
+  $('#mvolv').textContent = $('#mvol').value + '%'; $('#gvolv').textContent = $('#gvol').value + '%';
+  $('#fade').disabled = exp.trans === 'cut';
+  const mn = music ? music.split(/[\\/]/).pop() : '';
+  $('#mname').textContent = mn || 'none'; $('#mname').title = music;
+  $('#expsum').textContent = `Settings: ${TRANS_NAMES[exp.trans]}${exp.trans === 'cut' ? '' : ' ' + exp.fade + ' s'}, music ${mn || 'none'}`;
+}
+function expChanged(){
+  exp.trans = $('#trans').value;
+  const f = parseFloat($('#fade').value); if (isFinite(f) && f >= 0) exp.fade = f;
+  exp.ends = $('#ends').checked; exp.overlap = $('#overlap').value;
+  exp.mvol = $('#mvol').value / 100; exp.gvol = $('#gvol').value / 100;
+  lsSet('hlclip.export', exp);
+  loadExpUI(); updateSums(); renderHead(); save();
+}
+['#trans', '#fade', '#ends', '#overlap', '#mvol', '#gvol'].forEach(id => $(id).addEventListener('input', expChanged));
+
+async function pick(kind){
+  try { return (await api('/api/pick', {kind})).path; }
+  catch (e) { return (prompt(e.message + '\nPaste the full path:') || '').trim().replace(/^"|"$/g, ''); }
+}
+async function pickMany(){
+  try { return (await api('/api/pick', {kind: 'videos'})).paths || []; }
+  catch (e) {
+    const s = prompt(e.message + '\nPaste the full paths, separated by ;') || '';
+    return s.split(';').map(x => x.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  }
+}
+$('#btnBrowse').onclick = async () => { const p = await pick('video'); if (p) openVideo(p); };
+$('#path').addEventListener('keydown', e => { if (e.key === 'Enter') { openVideo($('#path').value); e.target.blur(); } });
+$('#btnMusic').onclick = async () => { const p = await pick('audio'); if (p) { music = p; loadExpUI(); save(); } };
+$('#btnMusicClear').onclick = () => { music = ''; loadExpUI(); save(); };
+$('#btnPlay').onclick = () => togglePlay();
+$('#btnMark').onclick = () => mark();
+$('#btnPlayAll').onclick = () => playAll();
+$('#btnUndo').onclick = () => undo();
+$('#btnForget').onclick = () => { mergeChoices = {}; save(); renderHead(); updateSums(); flash('Merge choices reset. You will be asked again.'); };
+$('#btnRedo').onclick = () => redo();
+$('#rates').innerHTML = RATES.map(r => `<button class="rate" data-r="${r}">${r}x</button>`).join(' ');
+$('#rates').addEventListener('click', e => { const r = e.target.dataset.r; if (r) { endWindows(); setRate(+r); } });
+document.addEventListener('click', e => { if (e.target.tagName === 'BUTTON') e.target.blur(); });
+
+// ------------------------------------------------------------------ join segments
+let joinFiles = [];
+const JKEYS = ['vcodec', 'width', 'height', 'pix_fmt', 'acodec', 'sample_rate', 'channels'];
+function renderJoin(){
+  const ref = joinFiles[0];
+  $('#jlist').innerHTML = joinFiles.map((f, i) => {
+    const bad = ref && i > 0 && JKEYS.some(k => f[k] !== ref[k]);
+    return `<div class="jrow" data-i="${i}">
+      <span class="num">${i + 1}</span>
+      <span class="nm" title="${esc(f.path)}">${esc(f.name)}</span>
+      <span class="small">${fmt(f.duration)}, ${(f.size / 1e9).toFixed(2)} GB</span>
+      ${bad ? '<span class="badge">format differs</span>' : ''}
+      <button data-a="up" title="Move up">&uarr;</button><button data-a="down" title="Move down">&darr;</button><button data-a="rm" title="Remove">&times;</button>
+    </div>`;
+  }).join('') || '<div class="small" style="padding:10px">No segments yet. Click Add files and select all the downloads for the game at once.</div>';
+  const td = joinFiles.reduce((a, f) => a + f.duration, 0), ts = joinFiles.reduce((a, f) => a + f.size, 0);
+  $('#jtot').textContent = joinFiles.length ? `${joinFiles.length} segments, ${fmt(td)} total, ${(ts / 1e9).toFixed(2)} GB` : '';
+}
+async function joinAdd(){
+  const paths = await pickMany(); if (!paths.length) return;
+  try {
+    const j = await api('/api/probe_many', {paths});
+    const have = new Set(joinFiles.map(f => f.path));
+    const add = j.files.filter(f => !have.has(f.path)).sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
+    joinFiles.push(...add);
+  } catch (e) { alert(e.message); }
+  renderJoin();
+}
+$('#btnJoin').onclick = () => { $('#joinp').hidden = false; renderJoin(); if (!joinFiles.length) joinAdd(); };
+$('#jAdd').onclick = joinAdd;
+$('#jClear').onclick = () => { joinFiles = []; renderJoin(); };
+$('#jClose').onclick = () => { $('#joinp').hidden = true; };
+$('#jlist').addEventListener('click', e => {
+  const a = e.target.dataset.a; if (!a) return;
+  const i = +e.target.closest('.jrow').dataset.i;
+  if (a === 'rm') joinFiles.splice(i, 1);
+  else { const j = a === 'up' ? i - 1 : i + 1; if (j < 0 || j >= joinFiles.length) return; [joinFiles[i], joinFiles[j]] = [joinFiles[j], joinFiles[i]]; }
+  renderJoin();
+});
+$('#jGo').onclick = async () => {
+  if (joinFiles.length < 2) return alert('Add at least two segments.');
+  try { await api('/api/join', {paths: joinFiles.map(f => f.path)}); pollJob(); }
+  catch (e) { alert(e.message); }
+};
+
+// ------------------------------------------------------------------ export and preview render
+async function startExport(preview){
+  if (!info) return alert('Open a video first.');
+  if (!clips.some(c => c.on)) return alert('No clips in the reel. Mark some highlights first.');
+  const r = await resolveRanges(); if (!r) return;
+  if (!r.length) return alert('No clips in the reel. Mark some highlights first.');
+  await saveNow();
+  try {
+    await api('/api/export', {
+      video: info.path, clips: r.map(([s, e]) => ({start: s, end: e})), preview,
+      transition: exp.trans, fade: exp.trans === 'cut' ? 0 : exp.fade, end_fades: exp.ends,
+      music, music_vol: exp.mvol, game_vol: exp.gvol});
+    $('#eout').innerHTML = '';
+    pollJob();
+  } catch (e) { alert(e.message); }
+}
+$('#btnExport').onclick = () => startExport(false);
+$('#btnRender').onclick = () => startExport(true);
+$('#btnCancel').onclick = () => api('/api/export/cancel', {}).catch(() => {});
+function openPreview(path, msg){
+  v.pause();
+  $('#pinfo').textContent = msg || '';
+  $('#pv').src = '/media?path=' + encodeURIComponent(path);
+  $('#prevp').hidden = false;
+  $('#pv').play().catch(() => {});
+}
+function closePreview(){ $('#pv').pause(); $('#prevp').hidden = true; }
+$('#pClose').onclick = closePreview;
+$('#pExport').onclick = () => { closePreview(); startExport(false); };
+
+let handledOutput = null;
+async function pollJob(startup){
+  let j;
+  try { j = await api('/api/export'); } catch (e) { setTimeout(pollJob, 1500); return; }
+  const running = j.state === 'running';
+  if (startup === true) handledOutput = j.output;
+  ['#btnExport', '#btnRender', '#jGo', '#pExport'].forEach(id => $(id).disabled = running);
+  const pct = (j.progress * 100).toFixed(1) + '%';
+  const status = j.state === 'idle' ? '' : `${j.message}${running ? ` (${Math.round(j.progress * 100)}%, ${Math.round(j.elapsed)} s)` : ''}`;
+  const fresh = j.state === 'done' && j.output && j.output !== handledOutput;
+  if (j.kind === 'join') {
+    $('#jstat').className = j.state === 'error' ? 'err' : 'small';
+    $('#jstat').textContent = j.state === 'error' ? j.error : status;
+    document.querySelector('.jprog>div').style.width = pct;
+    if (fresh) {
+      handledOutput = j.output; joinFiles = []; $('#joinp').hidden = true;
+      await openVideo(j.output);
+      flash('Joined. Press R to review the seams.');
+    }
+  } else {
+    $('#btnCancel').hidden = !running;
+    $('#prog>div').style.width = pct;
+    $('#estat').textContent = status;
+    if (j.state === 'error') $('#eout').innerHTML = `<div class="err">${esc(j.error || 'Unknown error')}</div>`;
+    if (fresh) {
+      handledOutput = j.output;
+      if (j.kind === 'preview') { $('#eout').innerHTML = ''; openPreview(j.output, j.message); }
+      else {
+        $('#eout').innerHTML = `<div class="small">Saved to ${esc(j.output)}</div>
+          <div class="row" style="margin-top:6px"><button id="btnReveal">Show in folder</button><button id="btnWatch">Watch</button></div>`;
+        $('#btnReveal').onclick = () => api('/api/reveal', {path: j.output});
+        const out = j.output; $('#btnWatch').onclick = () => openPreview(out, 'Final export');
+      }
+    }
+  }
+  if (running) setTimeout(pollJob, 500);
+}
+
+// ------------------------------------------------------------------ start
+(async () => {
+  loadDefaultsUI(); loadExpUI(); setRate(1); renderAll();
+  requestAnimationFrame(loop);
+  try {
+    const s = await api('/api/state');
+    $('#ffwarn').hidden = s.ffmpeg;
+    if (s.initial) openVideo(s.initial);
+    pollJob(true);
+  } catch (e) { flash('Server not reachable'); }
+})();
+</script>
+</body>
+</html>
