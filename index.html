@@ -15,10 +15,11 @@ button:hover{border-color:var(--acc)}
 button.primary{background:var(--acc);color:#04111f;border-color:var(--acc);font-weight:600}
 button:disabled{opacity:.5;cursor:default}
 input[type=checkbox]{width:16px;height:16px;padding:0}
-main{flex:1;display:grid;grid-template-columns:1fr 440px;min-height:0}
-#left{display:flex;flex-direction:column;min-width:0;padding:10px;gap:6px}
+main{flex:1;display:grid;grid-template-columns:1fr 440px;grid-template-rows:minmax(0,1fr);min-height:0}
+#left{display:flex;flex-direction:column;min-width:0;min-height:0;padding:10px;gap:6px}
 #vwrap{flex:1;min-height:0;background:#000;border-radius:8px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
-video{max-width:100%;max-height:100%}
+#v{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#buf{position:absolute;bottom:12px;left:12px;background:#000c;color:var(--warn);padding:4px 10px;border-radius:6px;font-size:13px;pointer-events:none}
 #dip{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
 #flash{position:absolute;top:12px;left:12px;background:var(--acc);color:#04111f;font-weight:700;padding:6px 10px;border-radius:6px;opacity:0;transition:opacity .5s;pointer-events:none}
 #hud{position:absolute;top:12px;right:12px;background:#000b;padding:4px 10px;border-radius:6px;font:600 18px Consolas,ui-monospace,monospace;pointer-events:none}
@@ -28,13 +29,15 @@ video{max-width:100%;max-height:100%}
 .rate.on{background:var(--acc);color:#04111f;border-color:var(--acc)}
 #time{font-family:Consolas,ui-monospace,monospace;margin-left:auto;color:var(--mute)}
 #zoom{width:100%;height:70px;display:block;border:1px solid var(--line);border-radius:6px;background:#0e1115;touch-action:none}
-#tl{position:relative;height:22px;background:#0e1115;border:1px solid var(--line);border-radius:6px;cursor:pointer;overflow:hidden}
+#tl{position:relative;height:26px;touch-action:none;background:#0e1115;border:1px solid var(--line);border-radius:6px;cursor:pointer;overflow:hidden}
 #tl .seg{position:absolute;top:4px;height:12px;min-width:3px;background:#3fa7ff88;border-radius:2px;pointer-events:none}
 #tl .seg.sel{background:var(--warn)}
 #tl .seg.off{background:#8b95a355}
 #tl .seam{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed var(--seam);pointer-events:none}
 #tl .win{position:absolute;top:0;bottom:0;background:#ffffff14;border-left:1px solid #fff4;border-right:1px solid #fff4;pointer-events:none}
-#ph{position:absolute;top:0;bottom:0;width:2px;background:var(--bad);pointer-events:none}
+#ph{position:absolute;top:0;bottom:0;width:3px;margin-left:-1px;background:var(--bad);pointer-events:none}
+#tltip{position:absolute;top:-24px;transform:translateX(-50%);background:#000d;color:#fff;font:11px Consolas,monospace;padding:2px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
+#tlwrap{position:relative}
 .tlabel{display:flex;justify-content:space-between;font-size:11px;color:var(--mute);margin:-2px 2px 0}
 #keys{display:grid;grid-template-columns:repeat(4,1fr);gap:1px 14px;font-size:11.5px;color:var(--mute)}
 kbd{background:#0e1115;border:1px solid var(--line);border-radius:4px;padding:0 4px;font:11px Consolas,ui-monospace,monospace;color:var(--text)}
@@ -93,7 +96,9 @@ details[open]>summary{margin-bottom:8px}
   <button id="btnJoin" title="Join LiveBarn 30 minute downloads into one file">Join segments</button>
   <input id="path" type="text" placeholder="or paste a video path here and press Enter">
   <span id="vinfo" class="small"></span>
+  <button id="btnQuit" title="Stop Highlight Clipper. Your marks are already saved.">Quit</button>
 </header>
+<div id="offline" class="err" hidden style="padding:8px 12px;background:#3a1515">Highlight Clipper is not running. Start it again, then reload this page. Your marks are saved.</div>
 <div id="ffwarn" class="err" hidden>ffmpeg was not found. Open a terminal, run <b>winget install Gyan.FFmpeg</b>, then close and restart Highlight Clipper. Playback and marking still work, export will not.</div>
 <main>
   <div id="left">
@@ -103,6 +108,7 @@ details[open]>summary{margin-bottom:8px}
       <div id="empty">Open a video to start.<br>You can also drag a video file onto <b>Start Highlight Clipper.bat</b>.</div>
       <div id="flash"></div>
       <div id="hud">1x</div>
+      <div id="buf" hidden></div>
     </div>
     <div id="bar">
       <button id="btnPlay">Play</button>
@@ -111,8 +117,8 @@ details[open]>summary{margin-bottom:8px}
       <span id="time">0:00.0 / 0:00.0</span>
     </div>
     <canvas id="zoom" title="Zoomed view around the playhead. Drag clip edges to trim. Mouse wheel zooms."></canvas>
-    <div id="tl" title="Whole video. Click to jump."><div id="ph"></div></div>
-    <div class="tlabel"><span>Whole video</span><span id="zlabel"></span></div>
+    <div id="tlwrap"><div id="tl"><div id="ph"></div></div><div id="tltip" hidden></div></div>
+    <div class="tlabel"><span>Whole video: click or drag to seek</span><span id="zlabel"></span></div>
     <div id="keys">
       <div><kbd>Space</kbd> play, pause</div>
       <div><kbd>J</kbd> <kbd>L</kbd> slower, faster</div>
@@ -329,8 +335,18 @@ async function openVideo(p){
 }
 v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; renderTimeline(); });
 v.addEventListener('error', () => {
-  if (v.getAttribute('src')) alert('The browser cannot play this file. H.264 MP4 works best.');
+  if (!v.getAttribute('src')) return;
+  const e = v.error, codes = {1: 'aborted', 2: 'network error', 3: 'decode error', 4: 'format not supported'};
+  const msg = `Playback error: ${e ? codes[e.code] || e.code : 'unknown'}${e && e.message ? ' (' + e.message + ')' : ''}`;
+  $('#buf').hidden = false; $('#buf').textContent = msg; console.error(msg);
 });
+// Show when the browser is waiting on data, so a stall is visible instead of looking frozen
+let bufT = null;
+const showBuf = txt => { clearTimeout(bufT); bufT = setTimeout(() => { $('#buf').hidden = false; $('#buf').textContent = txt; }, 400); };
+const hideBuf = () => { clearTimeout(bufT); if (!v.error) $('#buf').hidden = true; };
+v.addEventListener('waiting', () => showBuf('Buffering...'));
+v.addEventListener('stalled', () => { if (!v.paused && v.readyState < 3) showBuf('Waiting for data from disk...'); });
+['playing', 'seeked', 'canplay', 'pause'].forEach(ev => v.addEventListener(ev, hideBuf));
 
 // ------------------------------------------------------------------ playback
 function setRate(r){
@@ -382,7 +398,9 @@ function reviewSeams(k){
   playWindows(k === undefined ? seams.map((_, i) => seamWindow(i)) : [seamWindow(k)]);
 }
 
+let stopped = false;
 function loop(){
+  if (stopped) return;
   const D = dur();
   if (D) $('#ph').style.left = (v.currentTime / D * 100) + '%';
   $('#time').textContent = `${fmt(v.currentTime)} / ${fmt(D)}`;
@@ -396,8 +414,22 @@ function loop(){
       } else v.pause();
     }
   }
+  stallWatch();
   drawZoom();
   requestAnimationFrame(loop);
+}
+// Stall watchdog: if playback says it is playing but time has not moved for 2.5 s,
+// nudge the playhead. A seek restarts a stuck decoder or request.
+let lastT = -1, lastMove = 0, kicks = 0;
+function stallWatch(){
+  const now = performance.now();
+  if (v.paused || v.seeking || v.ended || !info) { lastMove = now; lastT = v.currentTime; return; }
+  if (v.currentTime !== lastT) { lastT = v.currentTime; lastMove = now; return; }
+  if (now - lastMove > 2500) {
+    kicks++; lastMove = now;
+    console.warn(`Playback stalled at ${fmt(v.currentTime)} (readyState ${v.readyState}, networkState ${v.networkState}); nudging. Total nudges: ${kicks}`);
+    v.currentTime = Math.min(dur(), v.currentTime + 0.05);
+  }
 }
 
 // ------------------------------------------------------------------ highlights
@@ -755,15 +787,35 @@ $('#list').addEventListener('click', ev => {
   else if (act === 'del') delClip(i);
   else if (act === 'nudge') nudge(i, parseFloat(ev.target.dataset.d));
 });
-$('#tl').addEventListener('click', ev => {
-  const D = dur(); if (!D) return;
-  const r = ev.currentTarget.getBoundingClientRect();
-  const t = (ev.clientX - r.left) / r.width * D;
-  const tol = 4 / r.width * D;  // 4 px of slack so thin clips are clickable
+// Whole video bar: click to jump, drag to scrub, hover shows the time
+const tl = $('#tl'), tip = $('#tltip');
+let scrub = null;   // {wasPlaying}
+const tlTime = ev => { const r = tl.getBoundingClientRect(); return clamp((ev.clientX - r.left) / r.width, 0, 1) * dur(); };
+function showTip(ev){
+  const r = tl.getBoundingClientRect();
+  tip.hidden = false; tip.textContent = fmt(tlTime(ev));
+  tip.style.left = clamp(ev.clientX - r.left, 20, r.width - 20) + 'px';
+}
+tl.addEventListener('pointerdown', ev => {
+  if (!dur()) return;
+  const t = tlTime(ev);
+  const tol = 4 / tl.getBoundingClientRect().width * dur();  // 4 px of slack so thin clips are clickable
   const i = clips.findIndex(c => { const [s, e] = rng(c); return t >= s - tol && t <= e + tol; });
-  if (i >= 0) { sel = i; markSelCard(); renderTimeline(); scrollSel(); }
-  seek(t);
+  if (i >= 0 && i !== sel) { sel = i; markSelCard(); renderTimeline(); scrollSel(); }
+  scrub = {wasPlaying: !v.paused};
+  if (!v.paused) v.pause();
+  tl.setPointerCapture(ev.pointerId);
+  seek(t); showTip(ev);
 });
+tl.addEventListener('pointermove', ev => {
+  if (!dur()) return;
+  showTip(ev);
+  if (scrub) v.currentTime = tlTime(ev);
+});
+function endScrub(){ if (!scrub) return; const p = scrub.wasPlaying; scrub = null; if (p) v.play().catch(() => {}); }
+tl.addEventListener('pointerup', endScrub);
+tl.addEventListener('pointercancel', endScrub);
+tl.addEventListener('pointerleave', () => { if (!scrub) tip.hidden = true; });
 
 // ------------------------------------------------------------------ keyboard
 document.addEventListener('keydown', ev => {
@@ -977,6 +1029,23 @@ async function pollJob(startup){
   }
   if (running) setTimeout(pollJob, 500);
 }
+
+// ------------------------------------------------------------------ quit and keepalive
+$('#btnQuit').onclick = async () => {
+  const running = !$('#btnCancel').hidden || $('#jGo').disabled;
+  if (running && !confirm('An export or join is running. Quit anyway and cancel it?')) return;
+  await saveNow();
+  stopped = true; clearInterval(pingTimer);
+  try { await api('/api/quit', {}); } catch (e) {}
+  v.pause(); v.removeAttribute('src'); v.load();
+  document.body.innerHTML = '<div style="margin:auto;text-align:center;color:#8b95a3;font:16px Segoe UI,sans-serif">Highlight Clipper stopped. Your marks are saved.<br>You can close this tab.</div>';
+};
+// The packaged exe has no console window; it exits a few minutes after the last open tab stops pinging.
+let pingFails = 0;
+const pingTimer = setInterval(async () => {
+  try { await api('/api/ping'); pingFails = 0; $('#offline').hidden = true; }
+  catch (e) { if (++pingFails >= 2) $('#offline').hidden = false; }
+}, 20000);
 
 // ------------------------------------------------------------------ start
 (async () => {

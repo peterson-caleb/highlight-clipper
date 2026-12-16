@@ -17,18 +17,22 @@ import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent
+FROZEN = getattr(sys, "frozen", False)  # running as the packaged HighlightClipper.exe
+APP_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent
+RES_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))  # bundled files (index.html, ffmpeg) in the exe
 HOST = "127.0.0.1"
+PORT0 = 8765
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console popups on Windows
 
 
 def find_tool(name):
-    for cand in (APP_DIR / f"{name}.exe", APP_DIR / name):
+    for cand in (RES_DIR / f"{name}.exe", APP_DIR / f"{name}.exe", APP_DIR / name):
         if cand.is_file():
             return str(cand)
     return shutil.which(name)
@@ -424,7 +428,36 @@ PICK_TYPES = {
 }
 
 
+PICK_LOCK = threading.Lock()
+
+
+def pick_in_process(kind):
+    import tkinter as tk
+    from tkinter import filedialog
+    multi = kind == "videos"
+    title = "Choose the video segments to join" if multi else f"Choose {kind} file"
+    with PICK_LOCK:
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        root.update()
+        try:
+            if multi:
+                p = list(filedialog.askopenfilenames(parent=root, title=title, filetypes=PICK_TYPES[kind]))
+            else:
+                p = filedialog.askopenfilename(parent=root, title=title, filetypes=PICK_TYPES[kind])
+                p = [p] if p else []
+        finally:
+            root.destroy()
+    return [clean_path(x) for x in p if x]
+
+
 def pick_files(kind):
+    if FROZEN:
+        try:
+            return pick_in_process(kind)
+        except Exception as e:
+            raise RuntimeError(f"File dialog unavailable ({e}). Paste the path instead.")
     multi = kind == "videos"
     fn = "askopenfilenames" if multi else "askopenfilename"
     title = "Choose the video segments to join" if multi else f"Choose {kind} file"
@@ -461,6 +494,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+    def parse_request(self):
+        ok = super().parse_request()
+        if ok:
+            self.server.last_seen = time.time()
+        return ok
 
     def send_json(self, obj, code=200):
         body = json.dumps(obj).encode()
@@ -525,9 +564,11 @@ class Handler(BaseHTTPRequestHandler):
         q = urllib.parse.parse_qs(u.query)
         try:
             if u.path in ("/", "/index.html"):
-                return self.send_file(str(APP_DIR / "index.html"), ranges=False)
+                return self.send_file(str(RES_DIR / "index.html"), ranges=False)
+            if u.path == "/api/ping":
+                return self.send_json({"ok": True})
             if u.path == "/api/state":
-                return self.send_json({"ffmpeg": bool(FFMPEG and FFPROBE),
+                return self.send_json({"app": "highlight-clipper", "ffmpeg": bool(FFMPEG and FFPROBE),
                                        "initial": getattr(self.server, "initial", None)})
             if u.path == "/api/export":
                 return self.send_json(JOB.snapshot())
@@ -615,6 +656,15 @@ class Handler(BaseHTTPRequestHandler):
                         JOB.proc.kill()
                 return self.send_json({"ok": True})
 
+            if u.path == "/api/quit":
+                with JOB.lock:
+                    JOB.cancel = True
+                    if JOB.proc:
+                        JOB.proc.kill()
+                self.send_json({"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+
             if u.path == "/api/reveal":
                 p = body.get("path", "")
                 if os.path.exists(p):
@@ -628,14 +678,43 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"error": str(e)}, 500)
 
 
+def existing_instance():
+    """URL of a Highlight Clipper already running on this PC, or None."""
+    for port in range(PORT0, PORT0 + 5):
+        try:
+            with urllib.request.urlopen(f"http://{HOST}:{port}/api/state", timeout=0.4) as r:
+                if json.loads(r.read() or b"{}").get("app") == "highlight-clipper":
+                    return f"http://{HOST}:{port}/"
+        except Exception:
+            continue
+    return None
+
+
+def idle_exit(srv, minutes=3):
+    """The exe has no console window, so stop the server once no browser tab has talked to it for a while."""
+    while True:
+        time.sleep(15)
+        with JOB.lock:
+            busy = JOB.state == "running"
+        if not busy and time.time() - srv.last_seen > minutes * 60:
+            srv.shutdown()
+            return
+
+
 def main():
     if not (FFMPEG and FFPROBE):
         print("WARNING: ffmpeg/ffprobe not found. Install with:  winget install Gyan.FFmpeg")
         print("Then close this window and start again (new windows pick up the PATH change).")
     pos = [a for a in sys.argv[1:] if not a.startswith("--")]
     initial = clean_path(pos[0]) if pos else ""
+    url = existing_instance()
+    if url:  # already running: just bring up the page
+        print(f"Highlight Clipper is already running at {url}")
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(url)
+        return
     srv = None
-    for port in range(8765, 8800):
+    for port in range(PORT0, PORT0 + 35):
         try:
             srv = ThreadingHTTPServer((HOST, port), Handler)
             break
@@ -644,12 +723,15 @@ def main():
     if srv is None:
         sys.exit("No free port between 8765 and 8799")
     srv.daemon_threads = True
+    srv.last_seen = time.time()
     srv.initial = initial if initial and os.path.isfile(initial) else None
     url = f"http://{HOST}:{srv.server_port}/"
     print(f"Highlight Clipper running at {url}")
     print("Leave this window open while you work. Close it to stop.")
     if "--no-browser" not in sys.argv:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    if FROZEN or "--idle-exit" in sys.argv:
+        threading.Thread(target=idle_exit, args=(srv,), daemon=True).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

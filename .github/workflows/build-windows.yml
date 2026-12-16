@@ -1,0 +1,82 @@
+name: Build Windows exe
+
+# Builds HighlightClipper.exe (Python + ffmpeg in one file) on every push to main,
+# and publishes it on the Releases page. Run it by hand from the Actions tab too.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Download ffmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $urls = @(
+            'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+            'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+          )
+          $ok = $false
+          foreach ($u in $urls) {
+            try { Invoke-WebRequest -Uri $u -OutFile ffmpeg.zip -UseBasicParsing; $ok = $true; Write-Host "Downloaded $u"; break }
+            catch { Write-Warning "Download failed: $u" }
+          }
+          if (-not $ok) { throw 'Could not download ffmpeg' }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_dl
+          Copy-Item (Get-ChildItem ffmpeg_dl -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName .
+          Copy-Item (Get-ChildItem ffmpeg_dl -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName .
+          .\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+
+      - name: Build exe
+        run: >
+          python -m PyInstaller --onefile --noconsole --name HighlightClipper
+          --add-data "index.html;."
+          --add-binary "ffmpeg.exe;."
+          --add-binary "ffprobe.exe;."
+          highlight_clipper.py
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Process dist\HighlightClipper.exe -ArgumentList '--no-browser'
+          $state = $null
+          for ($i = 0; $i -lt 60 -and -not $state; $i++) {
+            Start-Sleep 1
+            try { $state = Invoke-RestMethod http://127.0.0.1:8765/api/state } catch {}
+          }
+          if (-not $state) { throw 'The exe did not start its server within 60 s' }
+          if (-not $state.ffmpeg) { throw 'ffmpeg was not found inside the exe' }
+          $page = Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing
+          if ($page.Content -notmatch 'Highlight Clipper') { throw 'index.html was not served' }
+          Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/quit -ContentType 'application/json' -Body '{}' | Out-Null
+          Write-Host "Smoke test passed. Exe size: $([math]::Round((Get-Item dist\HighlightClipper.exe).Length / 1MB)) MB"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HighlightClipper
+          path: dist/HighlightClipper.exe
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "build-${{ github.run_number }}"
+          $notes = "Windows build of commit ${{ github.sha }}.`n`nDownload HighlightClipper.exe and double click it. Nothing else to install."
+          gh release create $tag dist/HighlightClipper.exe --target ${{ github.sha }} --title "Highlight Clipper $tag" --notes $notes

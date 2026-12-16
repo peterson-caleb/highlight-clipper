@@ -5,7 +5,20 @@ Marks highlights in a long video at high speed and exports one highlight reel
 with transitions and an optional music track. Everything runs on this PC. The
 video never uploads anywhere.
 
-One time setup (Windows 10/11, in a terminal)
+Easiest way to run it (Windows)
+  1. Open the repo's Releases page and download HighlightClipper.exe from the
+     newest build. It contains Python and ffmpeg; there is nothing to install.
+  2. Double click it. The app opens in your browser at http://127.0.0.1:8765
+     The first launch takes a few seconds while it unpacks.
+  3. Windows may show "Windows protected your PC" because the exe is not code
+     signed. Click More info, then Run anyway.
+  4. Click Quit (top right) when done. If you just close the tab, it stops on its
+     own about 3 minutes later. Double clicking it again while it runs just
+     reopens the page. You can also drag a video file onto the exe.
+  A new exe is built automatically by GitHub Actions on every push to main.
+
+Running from source instead
+  One time setup (Windows 10/11, in a terminal)
   winget install Python.Python.3.12
   winget install Gyan.FFmpeg
 Close the terminal afterward so new windows pick up the PATH changes.
@@ -39,7 +52,8 @@ Workflow
 Reviewing the reel
   Zoom strip (below the video): shows about 60 s around the playhead so clips
   are readable on a full game. Mouse wheel zooms. Drag a clip's edge to trim it.
-  Whole video bar (thin, below that): click to jump anywhere.
+  Whole video bar (thin, below that): the progress bar. Click or drag to seek;
+  hover to see the time.
   Play button on a clip, or P: plays that clip at 1x.
   Play all, or A: plays every clip back to back, instantly. Transitions are
   approximated with a quick dip to black.
@@ -60,6 +74,9 @@ Files
   the app and pick up later. Delete that file to start over.
 
 Notes
+  If playback stalls, the app nudges it forward after 2.5 s. "Buffering..." or
+  the exact playback error shows in the bottom left of the video. HEVC files
+  play only if your graphics card can decode HEVC; LiveBarn files are H.264.
   Chrome mutes audio above 4x. That is a browser limit.
   Export re-encodes each clip (frame accurate), then joins them. Expect roughly
   1 to 3 minutes for a 3 to 5 minute reel at 1080p on a recent desktop CPU.
