@@ -185,6 +185,25 @@ def output_path_for(src):
     return folder / f"{Path(src).stem}_highlights_{datetime.now():%Y%m%d_%H%M%S}.mp4"
 
 
+def crop_filter(c, info):
+    """ffmpeg crop filter for a box given as fractions of the frame {x, y, w, h}, or "" for none.
+    Width and height round down to even numbers, which H.264 with yuv420p requires."""
+    if not isinstance(c, dict):
+        return ""
+    W, H = int(info.get("width") or 0), int(info.get("height") or 0)
+    try:
+        fx, fy, fw, fh = (float(c[k]) for k in ("x", "y", "w", "h"))
+    except (KeyError, TypeError, ValueError):
+        return ""
+    if not (W and H) or not (0 < fw < 0.999 and 0 < fh < 0.999):
+        return ""
+    cw = max(16, int(W * fw) // 2 * 2)
+    ch = max(16, int(H * fh) // 2 * 2)
+    x = min(max(0, round(W * fx)), W - cw)
+    y = min(max(0, round(H * fy)), H - ch)
+    return f"crop={cw}:{ch}:{x}:{y}"
+
+
 def export_worker(req):
     tmp = tempfile.mkdtemp(prefix="hlclip_")
     log = os.path.join(tmp, "ffmpeg_log.txt")
@@ -215,6 +234,12 @@ def export_worker(req):
         end_fades = bool(req.get("end_fades", True))
         preview = bool(req.get("preview"))  # fast low res render with the real transitions and music
         scale = "scale=-2:540" if preview else "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+        crop = crop_filter(req.get("crop"), info)
+        if crop:
+            # One crop for the whole reel, kept at its native pixel size (no upscale). Preview
+            # only shrinks to 540 high; it never enlarges a small crop.
+            scale = "scale=-2:'trunc(min(540,ih)/2)*2'" if preview else "null"
+            scale = crop + "," + scale
         enc1 = ["-preset", "ultrafast", "-crf", "26"] if preview else ["-preset", "veryfast", "-crf", "16"]
         enc2 = ["-preset", "ultrafast", "-crf", "26"] if preview else ["-preset", "medium", "-crf", "20"]
 

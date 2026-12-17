@@ -18,7 +18,12 @@ input[type=checkbox]{width:16px;height:16px;padding:0}
 main{flex:1;display:grid;grid-template-columns:1fr 440px;grid-template-rows:minmax(0,1fr);min-height:0}
 #left{display:flex;flex-direction:column;min-width:0;min-height:0;padding:10px;gap:6px}
 #vwrap{flex:1;min-height:0;background:#000;border-radius:8px;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}
-#v{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#vbox{position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden}
+#v{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill;transform-origin:0 0}
+#vwrap.zoomed{cursor:grab}
+#vwrap.panning{cursor:grabbing}
+#zbadge{position:absolute;bottom:12px;right:12px;background:#000b;padding:3px 9px;border-radius:6px;font-size:12px;pointer-events:none}
+#zbadge.low{color:var(--warn)}
 #buf{position:absolute;bottom:12px;left:12px;background:#000c;color:var(--warn);padding:4px 10px;border-radius:6px;font-size:13px;pointer-events:none}
 #dip{position:absolute;inset:0;background:#000;opacity:0;pointer-events:none}
 #flash{position:absolute;top:12px;left:12px;background:var(--acc);color:#04111f;font-weight:700;padding:6px 10px;border-radius:6px;opacity:0;transition:opacity .5s;pointer-events:none}
@@ -103,12 +108,13 @@ details[open]>summary{margin-bottom:8px}
 <main>
   <div id="left">
     <div id="vwrap">
-      <video id="v" preload="auto"></video>
+      <div id="vbox"><video id="v" preload="auto"></video></div>
       <div id="dip"></div>
       <div id="empty">Open a video to start.<br>You can also drag a video file onto <b>Start Highlight Clipper.bat</b>.</div>
       <div id="flash"></div>
       <div id="hud">1x</div>
       <div id="buf" hidden></div>
+      <div id="zbadge" hidden></div>
     </div>
     <div id="bar">
       <button id="btnPlay">Play</button>
@@ -137,6 +143,9 @@ details[open]>summary{margin-bottom:8px}
       <div><kbd>R</kbd> review seams</div>
       <div>Wheel on strip: zoom</div>
       <div>Drag clip edges to trim</div>
+      <div>Wheel on video: zoom, drag: pan</div>
+      <div><kbd>Z</kbd> crop on, off</div>
+      <div><kbd>=</kbd> <kbd>-</kbd> zoom in, out</div>
     </div>
   </div>
   <div id="right">
@@ -164,6 +173,8 @@ details[open]>summary{margin-bottom:8px}
       <details id="expdet" style="margin-top:8px">
         <summary id="expsum"></summary>
         <div class="grid">
+          <label>Zoom (crop)</label>
+          <div class="row"><span id="cropv" class="small" style="flex:1"></span><button id="btnCropOff">Full frame</button></div>
           <label for="trans">Transition</label>
           <select id="trans"><option value="fade">Crossfade</option><option value="fadeblack">Dip to black</option><option value="cut">Hard cut</option></select>
           <label for="fade">Transition length (s)</label><input id="fade" type="number" step="0.1" min="0">
@@ -238,6 +249,8 @@ let defaults = {pre: 8, post: 4, react: 0.3};
 let exp = {trans: 'fade', fade: 0.5, ends: true, overlap: 'ask', mvol: 0.9, gvol: 0.35};
 let mergeChoices = {};    // remembered merge decisions, keyed by the marks in an overlap group
 let redoStack = [];
+let view = {z: 1, x: 0, y: 0, on: true};  // project zoom: z = factor, x y = crop box top left as fractions of the frame
+const ZMAX = 6;
 
 function lsGet(k){ try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch(e){ return {}; } }
 function lsSet(k, o){ try { localStorage.setItem(k, JSON.stringify(o)); } catch(e){} }
@@ -286,7 +299,7 @@ function dip(){
 // ------------------------------------------------------------------ persistence
 let saveT = null;
 function projectData(){
-  return {version: 1, clips: clips.map(({t, pre, post, label, on}) => ({t, pre, post, label, on})), music, export: exp, seams, mergeChoices};
+  return {version: 1, clips: clips.map(({t, pre, post, label, on}) => ({t, pre, post, label, on})), music, export: exp, seams, mergeChoices, view};
 }
 function save(){
   if (!info) return;
@@ -324,16 +337,18 @@ async function openVideo(p){
     if (!['ask', 'merge', 'separate'].includes(exp.overlap)) exp.overlap = 'ask';
     delete exp.merge;
     mergeChoices = pr.mergeChoices || {};
+    const pv = pr.view || {};
+    view = {z: +pv.z || 1, x: +pv.x || 0, y: +pv.y || 0, on: pv.on !== false}; clampView();
     sel = clips.length ? 0 : -1;
     undoStack = []; redoStack = []; updateUndoUI();
     $('#vinfo').textContent = `${j.width}x${j.height} ${j.vcodec}, ${fmt(j.duration)}${j.has_audio ? '' : ', no audio'}`;
     document.title = j.name + ' | Highlight Clipper';
-    loadExpUI(); renderAll(); setRate(1);
+    loadExpUI(); renderAll(); setRate(1); layoutVideo();
   } catch (e) {
     alert('Could not open video:\n' + e.message);
   }
 }
-v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; renderTimeline(); });
+v.addEventListener('loadedmetadata', () => { v.playbackRate = rate; renderTimeline(); layoutVideo(); });
 v.addEventListener('error', () => {
   if (!v.getAttribute('src')) return;
   const e = v.error, codes = {1: 'aborted', 2: 'network error', 3: 'decode error', 4: 'format not supported'};
@@ -659,6 +674,84 @@ $('#seambar').addEventListener('click', e => {
   reviewSeams(k === 'all' ? undefined : +k);
 });
 
+// ------------------------------------------------------------------ video zoom (one crop for the whole project)
+// What the player shows is exactly what exports: the crop box is 1/z of the frame wide and tall.
+const vwrap = $('#vwrap'), vbox = $('#vbox');
+let box = {w: 0, h: 0};   // on screen size of the visible frame
+let pan = null;           // {x0, y0, vx, vy}
+const zActive = () => view.on && view.z > 1.001;
+function clampView(){
+  view.z = clamp(isFinite(view.z) ? view.z : 1, 1, ZMAX);
+  const m = 1 - 1 / view.z;
+  view.x = clamp(isFinite(view.x) ? view.x : 0, 0, m);
+  view.y = clamp(isFinite(view.y) ? view.y : 0, 0, m);
+}
+function frameSize(){ return [v.videoWidth || (info && info.width) || 16, v.videoHeight || (info && info.height) || 9]; }
+// Crop size in source pixels, rounded the same way the export rounds it
+function cropPx(){
+  const W = (info && info.width) || v.videoWidth || 0, H = (info && info.height) || v.videoHeight || 0;
+  if (!zActive()) return [W, H];
+  return [Math.max(16, Math.floor(W / view.z / 2) * 2), Math.max(16, Math.floor(H / view.z / 2) * 2)];
+}
+function layoutVideo(){
+  const W = vwrap.clientWidth, H = vwrap.clientHeight, [fw, fh] = frameSize();
+  const s = Math.min(W / fw, H / fh), w = fw * s, h = fh * s;
+  box = {w, h};
+  Object.assign(vbox.style, {left: (W - w) / 2 + 'px', top: (H - h) / 2 + 'px', width: w + 'px', height: h + 'px'});
+  const on = zActive();
+  v.style.transform = on ? `translate(${-view.x * view.z * w}px, ${-view.y * view.z * h}px) scale(${view.z})` : '';
+  vwrap.classList.toggle('zoomed', on && !!info);
+  const zb = $('#zbadge'), [cw, ch] = cropPx();
+  zb.hidden = !on || !info;
+  zb.textContent = `Crop ${view.z.toFixed(1)}x, ${cw}x${ch}`;
+  zb.classList.toggle('low', ch < 540);
+  zb.title = ch < 540 ? 'Under 540 pixels tall. The export will look soft on a big screen.' : '';
+}
+function cropText(){
+  if (!zActive()) return view.z > 1.001 ? 'Off, press Z to turn it back on' : 'Full frame. Scroll on the video to zoom.';
+  const [cw, ch] = cropPx();
+  return `${view.z.toFixed(1)}x, exports at ${cw}x${ch}`;
+}
+function viewChanged(){ layoutVideo(); loadExpUI(); save(); }
+// Zoom to nz keeping the frame point under (fx, fy) fixed; fx, fy are 0..1 across the visible frame
+function zoomAt(fx, fy, nz){
+  if (!info) return;
+  const z0 = zActive() ? view.z : 1, x0 = zActive() ? view.x : 0, y0 = zActive() ? view.y : 0;
+  const u = x0 + fx / z0, w = y0 + fy / z0;
+  view.on = true; view.z = clamp(nz, 1, ZMAX);
+  view.x = u - fx / view.z; view.y = w - fy / view.z;
+  clampView(); viewChanged();
+}
+function zoomStep(f){ zoomAt(0.5, 0.5, (zActive() ? view.z : 1) * f); }
+function toggleCrop(){
+  if (!info) return;
+  if (view.z <= 1.001) return flash('No zoom set. Scroll on the video to zoom.');
+  view.on = !view.on; viewChanged();
+  flash(view.on ? `Crop on, ${view.z.toFixed(1)}x` : 'Crop off, full frame');
+}
+vwrap.addEventListener('wheel', ev => {
+  if (!info) return;
+  ev.preventDefault();
+  const r = vbox.getBoundingClientRect();
+  const fx = clamp((ev.clientX - r.left) / r.width, 0, 1), fy = clamp((ev.clientY - r.top) / r.height, 0, 1);
+  zoomAt(fx, fy, (zActive() ? view.z : 1) * Math.exp(-clamp(ev.deltaY, -300, 300) * 0.0015));
+}, {passive: false});
+vwrap.addEventListener('pointerdown', ev => {
+  if (!info || !zActive() || ev.button !== 0) return;
+  pan = {x0: ev.clientX, y0: ev.clientY, vx: view.x, vy: view.y};
+  vwrap.setPointerCapture(ev.pointerId); vwrap.classList.add('panning');
+});
+vwrap.addEventListener('pointermove', ev => {
+  if (!pan) return;
+  view.x = pan.vx - (ev.clientX - pan.x0) / (box.w * view.z);
+  view.y = pan.vy - (ev.clientY - pan.y0) / (box.h * view.z);
+  clampView(); layoutVideo();
+});
+function endPan(){ if (!pan) return; pan = null; vwrap.classList.remove('panning'); viewChanged(); }
+vwrap.addEventListener('pointerup', endPan);
+vwrap.addEventListener('pointercancel', endPan);
+new ResizeObserver(() => layoutVideo()).observe(vwrap);
+
 // ------------------------------------------------------------------ zoom strip (canvas)
 const zc = $('#zoom'), zx = zc.getContext('2d');
 const TICK_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800];
@@ -846,6 +939,9 @@ document.addEventListener('keydown', ev => {
     case 'p': case 'P': if (sel >= 0) playClip(sel); break;
     case 'a': case 'A': playAll(); break;
     case 'r': case 'R': reviewSeams(); break;
+    case 'z': case 'Z': toggleCrop(); break;
+    case '=': case '+': zoomStep(1.25); break;
+    case '-': case '_': zoomStep(0.8); break;
     case 'Delete': case 'Backspace': if (sel >= 0) delClip(sel); break;
     case '[': adj('pre', -0.5); break;
     case ']': adj('pre', 0.5); break;
@@ -880,7 +976,9 @@ function loadExpUI(){
   $('#fade').disabled = exp.trans === 'cut';
   const mn = music ? music.split(/[\\/]/).pop() : '';
   $('#mname').textContent = mn || 'none'; $('#mname').title = music;
-  $('#expsum').textContent = `Settings: ${TRANS_NAMES[exp.trans]}${exp.trans === 'cut' ? '' : ' ' + exp.fade + ' s'}, music ${mn || 'none'}`;
+  $('#cropv').textContent = cropText();
+  $('#btnCropOff').disabled = !zActive();
+  $('#expsum').textContent = `Settings: ${zActive() ? 'crop ' + view.z.toFixed(1) + 'x' : 'full frame'}, ${TRANS_NAMES[exp.trans]}${exp.trans === 'cut' ? '' : ' ' + exp.fade + ' s'}, music ${mn || 'none'}`;
 }
 function expChanged(){
   exp.trans = $('#trans').value;
@@ -907,6 +1005,7 @@ $('#btnBrowse').onclick = async () => { const p = await pick('video'); if (p) op
 $('#path').addEventListener('keydown', e => { if (e.key === 'Enter') { openVideo($('#path').value); e.target.blur(); } });
 $('#btnMusic').onclick = async () => { const p = await pick('audio'); if (p) { music = p; loadExpUI(); save(); } };
 $('#btnMusicClear').onclick = () => { music = ''; loadExpUI(); save(); };
+$('#btnCropOff').onclick = () => { view = {z: 1, x: 0, y: 0, on: true}; viewChanged(); };
 $('#btnPlay').onclick = () => togglePlay();
 $('#btnMark').onclick = () => mark();
 $('#btnPlayAll').onclick = () => playAll();
@@ -973,7 +1072,8 @@ async function startExport(preview){
     await api('/api/export', {
       video: info.path, clips: r.map(([s, e]) => ({start: s, end: e})), preview,
       transition: exp.trans, fade: exp.trans === 'cut' ? 0 : exp.fade, end_fades: exp.ends,
-      music, music_vol: exp.mvol, game_vol: exp.gvol});
+      music, music_vol: exp.mvol, game_vol: exp.gvol,
+      crop: zActive() ? {x: view.x, y: view.y, w: 1 / view.z, h: 1 / view.z} : null});
     $('#eout').innerHTML = '';
     pollJob();
   } catch (e) { alert(e.message); }

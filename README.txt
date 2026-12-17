@@ -49,6 +49,17 @@ Workflow
   4. Pick transition, music track and volumes, then Export.
   5. The reel saves next to the source video as <name>_highlights_<date>_<time>.mp4
 
+Zoom and crop
+  One zoom applies to the whole project, and the player shows exactly what will
+  export. Scroll on the video to zoom in where the cursor points (up to 6x).
+  Drag the video to pan. = and - zoom in and out from the center. Z turns the
+  crop off to see the full frame, and Z again brings it back. The Full frame
+  button in Export settings clears it.
+  The crop exports at its real pixel size with no upscaling. A 2x zoom on a
+  1280x720 video exports at 640x360. The badge at the bottom right of the video
+  shows the export size and turns orange under 540 pixels tall, where the reel
+  will look soft on a big screen. The zoom saves with the marks.
+
 Reviewing the reel
   Zoom strip (below the video): shows about 60 s around the playhead so clips
   are readable on a full game. Mouse wheel zooms. Drag a clip's edge to trim it.
@@ -68,6 +79,7 @@ Keys
   A            play all clips         R            review seams
   [ ]          before -/+ 0.5 s       ; '          after -/+ 0.5 s
   , .          move mark -/+ 0.5 s    Del          delete (Ctrl+Z undo)
+  Z            crop on, off           = -          zoom in, out
 
 Files
   Marks autosave to <video>.highlights.json next to the video, so you can close
