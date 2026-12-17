@@ -38,7 +38,13 @@ LiveBarn downloads
   After a join, the joined video opens with purple dashed lines on the timeline
   at each seam. Press R (or Review all seams) to play 5 s before and 5 s after
   every seam at 1x. "Join point" flashes where the files meet. If the game
-  jumps or repeats there, the blocks were out of order: rejoin in the right order.
+  jumps or repeats there, the blocks were out of order. Click Reorder and rejoin
+  on the seam bar: the join list reopens with this video's blocks in their
+  current order. Seam N sits between blocks N and N+1. Move blocks with the
+  arrows and click Rejoin and open. With "Replace the old joined file" ticked,
+  the bad join is deleted after the new one is made, and any highlights you
+  already marked move with their blocks. Highlights in a block you removed are
+  dropped.
 
 Workflow
   1. Open a video (Open video button, paste a path, or drag onto the .bat).
