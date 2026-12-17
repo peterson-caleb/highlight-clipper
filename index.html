@@ -9,7 +9,7 @@
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.4 "Segoe UI",system-ui,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
 header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
 header input{flex:1;min-width:200px}
-input,button,select{font:inherit;color:var(--text);background:#0e1115;border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+input,button,select,textarea{font:inherit;color:var(--text);background:#0e1115;border:1px solid var(--line);border-radius:6px;padding:5px 8px}
 button{cursor:pointer;background:#232a33}
 button:hover{border-color:var(--acc)}
 button.primary{background:var(--acc);color:#04111f;border-color:var(--acc);font-weight:600}
@@ -95,6 +95,27 @@ details[open]>summary{margin-bottom:8px}
 .jrow button{padding:2px 7px}
 .jprog{height:8px;background:#0e1115;border-radius:4px;overflow:hidden}
 .jprog>div{height:100%;width:0;background:var(--ok);transition:width .3s}
+textarea{resize:none}
+#tov,#card{position:absolute;inset:0;overflow:hidden}
+#tov{pointer-events:none}
+#card{background:#000;cursor:pointer}
+#card[hidden]{display:none}
+#cardbg{position:absolute;inset:0;width:100%;height:100%}
+.tx{position:absolute;white-space:pre;text-align:center;font-family:"Segoe UI",Arial,"DejaVu Sans",sans-serif;line-height:1.25;user-select:none;pointer-events:none}
+#tov .tx{pointer-events:auto;cursor:move}
+.tx.outline{-webkit-text-stroke:.14em #000000d9;paint-order:stroke fill}
+.tx.box span{background:#0000008c;padding:.03em .18em}
+.tx.act{outline:1px dashed var(--warn);outline-offset:3px}
+.tx.ghost{opacity:.55}
+.texts{margin-top:6px;border-top:1px solid var(--line);padding-top:6px;display:flex;flex-direction:column;gap:4px}
+.trow{border:1px solid transparent;border-radius:6px;padding:3px}
+.trow.act{border-color:var(--line);background:#11161c}
+.trow textarea{flex:1;min-width:0;padding:3px 6px}
+.trow:not(.act) .topt{display:none}
+.topt{margin-top:4px;flex-wrap:wrap}
+.clip input[type=color]{width:30px;height:26px;padding:1px 2px}
+#titledet textarea{width:100%;resize:vertical}
+#titledet input[type=color]{width:40px;height:28px;padding:1px 2px}
 </style>
 </head>
 <body>
@@ -110,7 +131,8 @@ details[open]>summary{margin-bottom:8px}
 <main>
   <div id="left">
     <div id="vwrap">
-      <div id="vbox"><video id="v" preload="auto"></video></div>
+      <div id="vbox"><video id="v" preload="auto"></video><div id="tov"></div>
+        <div id="card" hidden title="Click to skip"><canvas id="cardbg"></canvas><div id="cardtx"></div></div></div>
       <div id="dip"></div>
       <div id="empty">Open a video to start.<br>You can also drag a video file onto <b>Start Highlight Clipper.bat</b>.</div>
       <div id="flash"></div>
@@ -148,6 +170,7 @@ details[open]>summary{margin-bottom:8px}
       <div>Wheel on video: zoom, drag: pan</div>
       <div><kbd>Z</kbd> crop on, off</div>
       <div><kbd>=</kbd> <kbd>-</kbd> zoom in, out</div>
+      <div><kbd>T</kbd> add text to clip</div>
     </div>
   </div>
   <div id="right">
@@ -159,6 +182,20 @@ details[open]>summary{margin-bottom:8px}
         <label for="dReact">Reaction time (s)</label><input id="dReact" type="number" step="0.05" min="0">
       </div>
       <div class="small" style="margin-top:6px">Each mark lands at playhead minus reaction time &times; playback speed, so marks stay on the moment at 8x.</div>
+    </details>
+    <details class="sec" id="titledet">
+      <summary id="titlesum"></summary>
+      <div class="grid">
+        <label for="tOn">Show at the start</label><input id="tOn" type="checkbox">
+        <label for="tText">Title</label><textarea id="tText" rows="2" placeholder="Home team vs Away team"></textarea>
+        <label for="tSub">Subtitle</label><textarea id="tSub" rows="2" placeholder="Date, rink, final score"></textarea>
+        <label for="tDur">Seconds on screen</label><input id="tDur" type="number" step="0.5" min="1" max="30">
+        <label for="tBg">Background</label>
+        <div class="row"><select id="tBg"><option value="black">Black</option><option value="frame">Blurred video frame</option></select>
+          <button id="tFrame" title="Use the frame at the playhead as the background">Use frame here</button></div>
+        <label for="tColor">Text color</label><input id="tColor" type="color">
+      </div>
+      <div class="row" style="margin-top:8px"><span id="tFrameT" class="small" style="flex:1"></span><button id="tPrev">Preview title</button></div>
     </details>
     <div id="seambar" hidden></div>
     <div id="listhead"><span id="headtxt"></span><span style="flex:1"></span>
@@ -255,6 +292,26 @@ let mergeChoices = {};    // remembered merge decisions, keyed by the marks in a
 let redoStack = [];
 let view = {z: 1, x: 0, y: 0, on: true};  // project zoom: z = factor, x y = crop box top left as fractions of the frame
 const ZMAX = 6;
+let title = {on: false, text: '', sub: '', dur: 4, bg: 'black', t: 0, color: '#ffffff'};  // opening title card
+let tsel = 0;             // selected text item within the selected clip
+const TSIZES = [['S', 0.045], ['M', 0.065], ['L', 0.09], ['XL', 0.13]];  // fractions of the frame height
+const TITLE_SIZE = 0.10, SUB_SIZE = 0.055, LINE_H = 1.25;               // same as highlight_clipper.py
+const HEX = /^#[0-9a-f]{6}$/i;
+// Text on a clip: a and b are seconds from the mark (null means the clip's start or end), x y the
+// center as fractions of the exported frame, size a fraction of its height.
+function normText(o){
+  const n = (k, d) => isFinite(parseFloat(o[k])) ? +o[k] : d;
+  return {text: String(o.text || ''), a: o.a == null ? null : n('a', null), b: o.b == null ? null : n('b', null),
+    x: clamp(n('x', 0.5), 0, 1), y: clamp(n('y', 0.86), 0, 1), size: clamp(n('size', 0.065), 0.02, 0.3),
+    style: o.style === 'box' ? 'box' : 'outline', color: HEX.test(o.color) ? o.color : '#ffffff'};
+}
+function normTitle(o){
+  o = o || {};
+  return {on: !!o.on, text: String(o.text || ''), sub: String(o.sub || ''), dur: clamp(+o.dur || 4, 1, 30),
+    bg: o.bg === 'frame' ? 'frame' : 'black', t: Math.max(0, +o.t || 0), color: HEX.test(o.color) ? o.color : '#ffffff'};
+}
+const titleOn = () => title.on && !!(title.text.trim() || title.sub.trim());
+const r1 = x => Math.round(x * 10) / 10;
 
 function lsGet(k){ try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch(e){ return {}; } }
 function lsSet(k, o){ try { localStorage.setItem(k, JSON.stringify(o)); } catch(e){} }
@@ -303,7 +360,7 @@ function dip(){
 // ------------------------------------------------------------------ persistence
 let saveT = null;
 function projectData(){
-  return {version: 1, clips: clips.map(({t, pre, post, label, on}) => ({t, pre, post, label, on})), music, export: exp, seams, segments, mergeChoices, view};
+  return {version: 1, clips: clips.map(({t, pre, post, label, on, texts}) => ({t, pre, post, label, on, texts})), music, export: exp, seams, segments, mergeChoices, view, title};
 }
 function save(){
   if (!info) return;
@@ -332,7 +389,8 @@ async function openVideo(p){
     $('#empty').hidden = true;
     v.src = '/media?path=' + encodeURIComponent(j.path);
     const pr = j.project || {};
-    clips = (pr.clips || []).map((c, i) => ({id: i + 1, t: +c.t || 0, pre: +c.pre || 0, post: +c.post || 0, label: c.label || '', on: c.on !== false}));
+    clips = (pr.clips || []).map((c, i) => ({id: i + 1, t: +c.t || 0, pre: +c.pre || 0, post: +c.post || 0, label: c.label || '', on: c.on !== false,
+      texts: (Array.isArray(c.texts) ? c.texts : []).map(normText)}));
     nextId = clips.length + 1;
     sortClips();
     music = pr.music || '';
@@ -344,11 +402,12 @@ async function openVideo(p){
     mergeChoices = pr.mergeChoices || {};
     const pv = pr.view || {};
     view = {z: +pv.z || 1, x: +pv.x || 0, y: +pv.y || 0, on: pv.on !== false}; clampView();
-    sel = clips.length ? 0 : -1;
+    title = normTitle(pr.title); hideCard();
+    sel = clips.length ? 0 : -1; tsel = 0;
     undoStack = []; redoStack = []; updateUndoUI();
     $('#vinfo').textContent = `${j.width}x${j.height} ${j.vcodec}, ${fmt(j.duration)}${j.has_audio ? '' : ', no audio'}`;
     document.title = j.name + ' | Highlight Clipper';
-    loadExpUI(); renderAll(); setRate(1); layoutVideo();
+    loadExpUI(); loadTitleUI(); renderAll(); setRate(1); layoutVideo();
   } catch (e) {
     alert('Could not open video:\n' + e.message);
   }
@@ -381,33 +440,37 @@ function stepRate(d){
   setRate(RATES[clamp(i + d, 0, RATES.length - 1)]);
 }
 function endWindows(){ if (win) { const r = win.rate; win = null; setRate(r); } }
-function togglePlay(){ if (!info) return; if (v.paused) v.play().catch(() => {}); else v.pause(); }
-function seek(t){ if (!info) return; endWindows(); v.currentTime = clamp(t, 0, dur()); }
+function togglePlay(){ if (!info) return; hideCard(); if (v.paused) v.play().catch(() => {}); else v.pause(); }
+function seek(t){ if (!info) return; hideCard(); endWindows(); v.currentTime = clamp(t, 0, dur()); }
 v.addEventListener('play', () => $('#btnPlay').textContent = 'Pause');
 v.addEventListener('pause', () => { $('#btnPlay').textContent = 'Play'; endWindows(); });
 
 // Play windows at 1x back to back. Each: {start, end, label, marker?}
 function playWindows(wins, withDip){
   if (!info || !wins.length) return;
+  hideCard();
   const keep = win ? win.rate : rate;
   win = null;
   const w = wins[0];
   v.currentTime = w.start;
   v.playbackRate = 1;
   $('#hud').textContent = w.label;
-  win = {end: w.end, rate: keep, marker: w.marker, queue: wins.slice(1), dip: !!withDip};
+  win = {end: w.end, rate: keep, marker: w.marker, cs: w.cs, queue: wins.slice(1), dip: !!withDip};
   if (withDip) dip();
   v.play().catch(() => {});
 }
 function playClip(i){
   const c = clips[i]; if (!c) return;
   const [s, e] = rng(c);
-  playWindows([{start: s, end: e, label: `Clip #${i + 1}`}]);
+  playWindows([{start: s, end: e, cs: [c], label: `Clip #${i + 1}`}]);
 }
 async function playAll(){
   const r = await resolveRanges(); if (!r) return;
   if (!r.length) return flash('No clips to play');
-  playWindows(r.map(([s, e], k) => ({start: s, end: e, label: `Reel ${k + 1} of ${r.length}`})), exp.trans !== 'cut');
+  const wins = r.map(([s, e, cs], k) => ({start: s, end: e, cs, label: `Reel ${k + 1} of ${r.length}`}));
+  if (!titleOn()) return playWindows(wins, exp.trans !== 'cut');
+  endWindows(); v.pause(); v.currentTime = wins[0].start; $('#hud').textContent = 'Title';
+  showCard(title.dur, () => playWindows(wins, exp.trans !== 'cut'));
 }
 function seamWindow(k){
   const s = seams[k];
@@ -429,12 +492,13 @@ function loop(){
     if (v.currentTime >= win.end) {
       const nx = win.queue && win.queue.shift();
       if (nx) {
-        v.currentTime = nx.start; win.end = nx.end; win.marker = nx.marker; $('#hud').textContent = nx.label;
+        v.currentTime = nx.start; win.end = nx.end; win.marker = nx.marker; win.cs = nx.cs; $('#hud').textContent = nx.label;
         if (win.dip) dip();
       } else v.pause();
     }
   }
   stallWatch();
+  renderOverlay();
   drawZoom();
   requestAnimationFrame(loop);
 }
@@ -463,14 +527,15 @@ function mark(){
   let t = v.currentTime;
   if (!v.paused && !win) t -= defaults.react * v.playbackRate;
   t = clamp(t, 0, dur());
-  const c = {id: nextId++, t, pre: defaults.pre, post: defaults.post, label: '', on: true};
+  const c = {id: nextId++, t, pre: defaults.pre, post: defaults.post, label: '', on: true, texts: []};
   pushUndo(); clips.push(c); sortClips(); sel = clips.indexOf(c);
   renderAll(); scrollSel(); save();
   flash('Marked ' + fmt(t));
 }
 // ---- undo / redo: snapshots of the clip list
 let lastUndoKey = '', lastUndoAt = 0;
-const snap = () => ({clips: clips.map(c => ({...c})), sel});
+const cloneClip = c => ({...c, texts: c.texts.map(x => ({...x}))});
+const snap = () => ({clips: clips.map(cloneClip), sel, tsel});
 function pushUndo(key){
   const now = Date.now();
   if (key && key === lastUndoKey && now - lastUndoAt < 1500) { lastUndoAt = now; return; }  // coalesce typing
@@ -479,8 +544,8 @@ function pushUndo(key){
   redoStack = []; updateUndoUI();
 }
 function restoreSnap(s){
-  clips = s.clips.map(c => ({...c}));
-  sel = clips.length ? clamp(s.sel, 0, clips.length - 1) : -1;
+  clips = s.clips.map(cloneClip);
+  sel = clips.length ? clamp(s.sel, 0, clips.length - 1) : -1; tsel = s.tsel || 0;
   lastUndoKey = '';
   renderAll(); drawZoom(true); save(); updateUndoUI();
 }
@@ -540,12 +605,12 @@ function overlapGroups(){
   return groups;
 }
 const groupKey = g => g.map(x => x.c.t.toFixed(1)).join('|');
-// decide(g) -> true to merge a multi clip group
+// decide(g) -> true to merge a multi clip group. Each range is [start, end, clips in it].
 function rangesFor(decide){
   const out = [];
   for (const g of overlapGroups()) {
-    if (g.length > 1 && decide(g)) out.push([g[0].r[0], Math.max(...g.map(x => x.r[1]))]);
-    else g.forEach(x => out.push([x.r[0], x.r[1]]));
+    if (g.length > 1 && decide(g)) out.push([g[0].r[0], Math.max(...g.map(x => x.r[1])), g.map(x => x.c)]);
+    else g.forEach(x => out.push([x.r[0], x.r[1], [x.c]]));
   }
   return out;
 }
@@ -619,11 +684,68 @@ function renderList(){
           <button data-act="del" title="Delete (Del)">Delete</button>
         </div>
         <div class="sum">${sumText(c, ov.get(c.id))}</div>
+        <div class="texts">${c.texts.map((x, k) => textRow(c, x, k)).join('')}
+          <div class="row"><button data-act="addtext" title="Put text on the video during this clip (T)">+ Add text</button>
+            <span class="small">${c.texts.length ? 'Drag text on the video to move it' : ''}</span></div></div>
       </div>
     </div>`;
   }).join('') ||
   `<div class="small" style="padding:12px">No highlights yet. Play the video fast and press <kbd>M</kbd> at each moment you want.</div>`;
 }
+// ------------------------------------------------------------------ text on clips
+const actText = c => c && c.texts.length ? clamp(tsel, 0, c.texts.length - 1) : -1;
+// A text's span in source time, inside its clip
+function textSpan(c, x){
+  const [s, e] = rng(c);
+  return [x.a == null ? s : clamp(c.t + x.a, s, e), x.b == null ? e : clamp(c.t + x.b, s, e)];
+}
+function textRow(c, x, k){
+  const [s, e] = rng(c);
+  const from = x.a == null ? '' : r1(clamp(c.t + x.a, s, e) - s), to = x.b == null ? '' : r1(clamp(c.t + x.b, s, e) - s);
+  return `<div class="trow ${k === actText(c) ? 'act' : ''}" data-k="${k}">
+    <div class="row"><textarea data-tf="text" rows="${clamp(x.text.split('\n').length, 1, 4)}" placeholder="Text on the video">${esc(x.text)}</textarea>
+      <button data-act="tdel" title="Remove this text">&times;</button></div>
+    <div class="row topt">
+      <select data-tf="size" title="Text size">${TSIZES.map(([n, z]) => `<option value="${z}" ${Math.abs(z - x.size) < 1e-6 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <select data-tf="style" title="Outline, or a dark box behind the text"><option value="outline">Outline</option><option value="box" ${x.style === 'box' ? 'selected' : ''}>Box</option></select>
+      <input type="color" data-tf="color" value="${x.color}" title="Text color">
+      <button data-act="tpos" data-p="0.12">Top</button><button data-act="tpos" data-p="0.5">Middle</button><button data-act="tpos" data-p="0.86">Bottom</button>
+    </div>
+    <div class="row topt">
+      <span class="small">Shows</span><input type="number" step="0.5" min="0" data-tf="from" placeholder="start" value="${from}" title="Seconds into the clip. Blank: from the clip start">
+      <span class="small">to</span><input type="number" step="0.5" min="0" data-tf="to" placeholder="end" value="${to}" title="Seconds into the clip. Blank: to the clip end"><span class="small">s</span>
+      <button data-act="tfrom" title="Start this text at the playhead">From here</button><button data-act="tto" title="End this text at the playhead">To here</button>
+    </div></div>`;
+}
+function setTsel(k){
+  tsel = k;
+  document.querySelectorAll('.clip.sel .trow').forEach(el => el.classList.toggle('act', +el.dataset.k === k));
+}
+function addText(i){
+  const c = clips[i]; if (!c) return;
+  pushUndo();
+  const [s, e] = rng(c), t = v.currentTime, inClip = t > s + 0.1 && t < e - 0.5;
+  const low = c.texts.some(x => x.y > 0.7);
+  c.texts.push(normText({text: c.texts.length ? '' : c.label, a: inClip ? Math.round((t - c.t) * 100) / 100 : null,
+    y: low ? 0.12 : 0.86}));
+  sel = i; tsel = c.texts.length - 1;
+  v.pause();
+  if (!inClip) seek(s + Math.min(1.5, (e - s) / 2));
+  renderAll(); drawZoom(true); scrollSel(); save();
+  const ta = document.querySelector(`.clip.sel .trow[data-k="${tsel}"] textarea`);
+  if (ta) { ta.focus(); ta.select(); }
+}
+// Texts in an export range, timed from the range start
+function textsIn(cs, s, e){
+  const out = [];
+  for (const c of cs || []) for (const x of c.texts) {
+    if (!x.text.trim()) continue;
+    const [a, b] = textSpan(c, x), a2 = Math.max(a, s), b2 = Math.min(b, e);
+    if (b2 - a2 >= 0.1) out.push({a: a2 - s, b: b2 - s, text: x.text, x: x.x, y: x.y, size: x.size, style: x.style, color: x.color});
+  }
+  return out;
+}
+
 function updateCard(i){
   const el = document.querySelector(`.clip[data-i="${i}"]`); const c = clips[i]; if (!el || !c) return;
   const [s, e] = rng(c);
@@ -661,9 +783,10 @@ function renderTimeline(){
 function renderHead(){
   const r = exportRanges();
   const F = exp.trans === 'cut' ? 0 : exp.fade;
-  const tot = r.reduce((a, [s, e]) => a + e - s, 0) - Math.max(0, r.length - 1) * F;
+  const nt = titleOn() ? 1 : 0;
+  const tot = r.reduce((a, [s, e]) => a + e - s, 0) + nt * title.dur - Math.max(0, r.length + nt - 1) * F;
   $('#headtxt').textContent = clips.length
-    ? `${clips.length} highlights, ${r.length} clips in reel, about ${fmt(Math.max(0, tot))} long`
+    ? `${clips.length} highlights, ${r.length} clips${nt ? ' + title' : ''} in reel, about ${fmt(Math.max(0, tot))} long`
     : 'Highlights';
 }
 function renderSeams(){
@@ -757,7 +880,107 @@ vwrap.addEventListener('pointermove', ev => {
 function endPan(){ if (!pan) return; pan = null; vwrap.classList.remove('panning'); viewChanged(); }
 vwrap.addEventListener('pointerup', endPan);
 vwrap.addEventListener('pointercancel', endPan);
-new ResizeObserver(() => layoutVideo()).observe(vwrap);
+new ResizeObserver(() => { layoutVideo(); renderCard(); }).observe(vwrap);
+
+// ------------------------------------------------------------------ text overlay and title card
+// The player draws text the way the export does: same sizes, positions and line spacing.
+const tov = $('#tov');
+let ovList = [], ovKey = '', tdrag = null;
+function textHTML(o, n){
+  const x = o.x, lines = (x.text.trim() || 'Text').split('\n');
+  return `<div class="tx ${x.style === 'box' ? 'box' : 'outline'}${o.act ? ' act' : ''}${o.ghost ? ' ghost' : ''}" data-n="${n}"
+    style="font-size:${(x.size * box.h).toFixed(1)}px;color:${x.color};font-weight:${x.bold === false ? 400 : 700}">` +
+    lines.map(l => l.trim() ? `<div><span>${esc(l)}</span></div>` : '<div>&nbsp;</div>').join('') + '</div>';
+}
+function renderTexts(el, list){
+  el.innerHTML = list.map(textHTML).join('');
+  const m = 0.02 * box.h;
+  [...el.children].forEach((d, n) => {
+    const x = list[n].x, w = d.offsetWidth, h = d.offsetHeight;
+    d.style.left = clamp(x.x * box.w - w / 2, m, Math.max(m, box.w - m - w)) + 'px';
+    d.style.top = clamp(x.y * box.h - h / 2, m, Math.max(m, box.h - m - h)) + 'px';
+  });
+}
+// Texts showing at the playhead. While paused, the selected text also shows faintly so it can be placed.
+function overlayItems(){
+  if (!info || cardOn) return [];
+  const T = v.currentTime, out = [];
+  const sc = clips[sel], sx = sc && sc.texts[actText(sc)];
+  const pool = win && win.cs ? win.cs : clips.filter(c => c.on);
+  for (const c of pool) for (const x of c.texts) {
+    if (!x.text.trim()) continue;
+    const [a, b] = textSpan(c, x);
+    if (T >= a && T < b) out.push({x, c, act: x === sx && !win});
+  }
+  if (sx && !win && v.paused && !out.some(o => o.x === sx)) out.push({x: sx, c: sc, act: true, ghost: true});
+  return out;
+}
+function renderOverlay(){
+  const list = overlayItems();
+  const key = box.w + '|' + box.h + '|' + JSON.stringify(list.map(o => [o.x, o.act, o.ghost]));
+  if (key === ovKey) return;
+  ovKey = key; ovList = list;
+  renderTexts(tov, list);
+}
+tov.addEventListener('pointerdown', ev => {
+  const d = ev.target.closest('.tx'); if (!d || ev.button !== 0) return;
+  ev.stopPropagation(); ev.preventDefault();
+  const o = ovList[+d.dataset.n]; if (!o) return;
+  const i = clips.indexOf(o.c), k = o.c.texts.indexOf(o.x); if (i < 0 || k < 0) return;
+  v.pause();
+  if (sel !== i || tsel !== k) { sel = i; tsel = k; renderList(); renderTimeline(); scrollSel(); }
+  tdrag = {x: o.x, cx: ev.clientX, cy: ev.clientY, x0: o.x.x, y0: o.x.y, moved: false};
+});
+window.addEventListener('pointermove', ev => {
+  if (!tdrag) return;
+  if (!tdrag.moved) { pushUndo(); tdrag.moved = true; }
+  tdrag.x.x = clamp(tdrag.x0 + (ev.clientX - tdrag.cx) / box.w, 0, 1);
+  tdrag.x.y = clamp(tdrag.y0 + (ev.clientY - tdrag.cy) / box.h, 0, 1);
+});
+window.addEventListener('pointerup', () => { if (tdrag) { if (tdrag.moved) save(); tdrag = null; } });
+
+// Title card: same layout as title_items() in highlight_clipper.py
+function titleItems(){
+  const text = title.text.trim(), sub = title.sub.trim();
+  const nt = text ? text.split('\n').length : 0, ns = sub ? sub.split('\n').length : 0;
+  const bt = nt * LINE_H * TITLE_SIZE, bs = ns * LINE_H * SUB_SIZE, gap = nt && ns ? 0.5 * SUB_SIZE : 0;
+  const top = 0.5 - (bt + gap + bs) / 2, out = [];
+  if (nt) out.push({text, x: 0.5, y: top + bt / 2, size: TITLE_SIZE, color: title.color, style: 'outline', bold: true});
+  if (ns) out.push({text: sub, x: 0.5, y: top + bt + gap + bs / 2, size: SUB_SIZE, color: title.color, style: 'outline', bold: false});
+  return out;
+}
+let cardOn = false, cardTimer = null, cardAfter = null, bgToken = 0;
+const bgv = document.createElement('video'); bgv.muted = true; bgv.preload = 'auto';
+function showCard(sec, after){
+  hideCard();
+  if (!info) return;
+  cardOn = true; cardAfter = after || null; $('#card').hidden = false;
+  renderCard();
+  cardTimer = setTimeout(() => { const a = cardAfter; hideCard(); if (a) a(); }, sec * 1000);
+}
+function hideCard(){
+  clearTimeout(cardTimer); cardTimer = null; cardAfter = null;
+  if (cardOn) { cardOn = false; $('#card').hidden = true; }
+}
+$('#card').addEventListener('pointerdown', ev => { ev.stopPropagation(); const a = cardAfter; hideCard(); if (a) a(); });
+const once = (el, evn, ms) => new Promise(res => { const t = setTimeout(res, ms); el.addEventListener(evn, () => { clearTimeout(t); res(); }, {once: true}); });
+async function renderCard(){
+  if (!cardOn) return;
+  renderTexts($('#cardtx'), titleItems().map(x => ({x})));
+  const cv = $('#cardbg'), ctx = cv.getContext('2d'), dpr = window.devicePixelRatio || 1, tok = ++bgToken;
+  cv.width = Math.round(box.w * dpr); cv.height = Math.round(box.h * dpr);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (title.bg !== 'frame') return;
+  const src = '/media?path=' + encodeURIComponent(info.path);
+  if (bgv.getAttribute('src') !== src) { bgv.src = src; await once(bgv, 'loadedmetadata', 5000); }
+  bgv.currentTime = title.t; await once(bgv, 'seeked', 5000);
+  if (tok !== bgToken || !cardOn || !bgv.videoWidth) return;
+  // Same crop, blur and darkening as the export
+  const W = bgv.videoWidth, H = bgv.videoHeight, on = zActive(), z = on ? view.z : 1;
+  ctx.filter = `blur(${(cv.height / 60).toFixed(1)}px) brightness(0.55)`;
+  ctx.drawImage(bgv, on ? view.x * W : 0, on ? view.y * H : 0, W / z, H / z, 0, 0, cv.width, cv.height);
+  ctx.filter = 'none';
+}
 
 // ------------------------------------------------------------------ zoom strip (canvas)
 const zc = $('#zoom'), zx = zc.getContext('2d');
@@ -815,6 +1038,9 @@ function drawZoom(force){
     zx.fillStyle = '#e6e9ee'; zx.font = '12px "Segoe UI", sans-serif'; zx.textBaseline = 'middle';
     zx.fillText(`#${i + 1} ${c.label || ''}`, x1 + 9, y0 + h / 2);
     zx.restore();
+    // text on this clip
+    zx.fillStyle = '#ffd400';
+    c.texts.forEach(x => { if (!x.text.trim()) return; const [ta, tb] = textSpan(c, x); zx.fillRect(X(ta), y0 + h - 5, Math.max(2, X(tb) - X(ta)), 3); });
   });
   // playhead
   const xp = X(v.currentTime); zx.fillStyle = '#ff5a5a'; zx.fillRect(xp - 1, 0, 2, cssH);
@@ -868,8 +1094,25 @@ window.addEventListener('resize', () => drawZoom(true));
 
 // ------------------------------------------------------------------ list + overview events
 $('#list').addEventListener('input', ev => {
-  const el = ev.target, f = el.dataset.f; if (!f) return;
+  const el = ev.target, f = el.dataset.f, tf = el.dataset.tf; if (!f && !tf) return;
   const card = el.closest('.clip'); const i = +card.dataset.i; const c = clips[i]; if (!c) return;
+  if (tf) {
+    const k = +el.closest('.trow').dataset.k, x = c.texts[k]; if (!x) return;
+    const [s] = rng(c);
+    pushUndo(`t${tf}:${c.id}:${k}`);
+    if (tf === 'text') { x.text = el.value; el.rows = clamp(el.value.split('\n').length, 1, 4); }
+    else if (tf === 'size') x.size = +el.value;
+    else if (tf === 'style') x.style = el.value;
+    else if (tf === 'color') x.color = el.value;
+    else {
+      const key = tf === 'from' ? 'a' : 'b', val = parseFloat(el.value);
+      if (!el.value.trim()) x[key] = null;
+      else if (isFinite(val) && val >= 0) x[key] = Math.round((s + val - c.t) * 100) / 100;
+      else return;
+    }
+    setTsel(k); drawZoom(true); save();
+    return;
+  }
   pushUndo(f === 'on' ? '' : `${f}:${c.id}`);
   if (f === 'label') c.label = el.value;
   else if (f === 'on') { c.on = el.checked; card.classList.toggle('off', !c.on); }
@@ -882,6 +1125,17 @@ $('#list').addEventListener('click', ev => {
   const i = +card.dataset.i;
   const act = ev.target.dataset.act;
   if (sel !== i) { sel = i; markSelCard(); renderTimeline(); if (!act && ev.target.tagName !== 'INPUT') seek(rng(clips[i])[0]); }
+  const c = clips[i], trow = ev.target.closest('.trow'), k = trow ? +trow.dataset.k : -1, x = c && c.texts[k];
+  if (trow) setTsel(k);
+  if (act === 'addtext') return addText(i);
+  if (x && act === 'tdel') { pushUndo(); c.texts.splice(k, 1); tsel = Math.max(0, k - 1); renderList(); drawZoom(true); save(); return; }
+  if (x && act === 'tpos') { pushUndo(); x.x = 0.5; x.y = +ev.target.dataset.p; save(); return; }
+  if (x && (act === 'tfrom' || act === 'tto')) {
+    const [s, e] = rng(c), t = v.currentTime;
+    if (t < s || t > e) return flash('Move the playhead into this clip first');
+    pushUndo(); x[act === 'tfrom' ? 'a' : 'b'] = Math.round((t - c.t) * 100) / 100;
+    renderList(); drawZoom(true); save(); return;
+  }
   if (act === 'seek') seek(clips[i].t);
   else if (act === 'play') playClip(i);
   else if (act === 'del') delClip(i);
@@ -926,7 +1180,8 @@ document.addEventListener('keydown', ev => {
   }
   const tag = ev.target.tagName;
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') {
-    if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target.id !== 'path')) ev.target.blur();
+    // Enter makes a new line in a text box; Ctrl+Enter or Escape finishes
+    if (ev.key === 'Escape' || (ev.key === 'Enter' && ev.target.id !== 'path' && (tag !== 'TEXTAREA' || ev.ctrlKey))) ev.target.blur();
     return;
   }
   const lk = ev.key.toLowerCase();
@@ -947,6 +1202,8 @@ document.addEventListener('keydown', ev => {
     case 'a': case 'A': playAll(); break;
     case 'r': case 'R': reviewSeams(); break;
     case 'z': case 'Z': toggleCrop(); break;
+    case 't': case 'T': if (sel >= 0) addText(sel); break;
+    case 'Escape': hideCard(); break;
     case '=': case '+': zoomStep(1.25); break;
     case '-': case '_': zoomStep(0.8); break;
     case 'Delete': case 'Backspace': if (sel >= 0) delClip(sel); break;
@@ -996,6 +1253,36 @@ function expChanged(){
   loadExpUI(); updateSums(); renderHead(); save();
 }
 ['#trans', '#fade', '#ends', '#overlap', '#mvol', '#gvol'].forEach(id => $(id).addEventListener('input', expChanged));
+
+function setVal(id, val){ const el = $(id); if (el.value !== String(val)) el.value = val; }
+function loadTitleUI(){
+  $('#tOn').checked = title.on;
+  setVal('#tText', title.text); setVal('#tSub', title.sub); setVal('#tDur', title.dur);
+  $('#tBg').value = title.bg; $('#tColor').value = title.color;
+  $('#tFrameT').textContent = title.bg === 'frame' ? `Background: frame at ${fmt(title.t)}` : '';
+  const first = (title.text.trim() || title.sub.trim()).split('\n')[0];
+  $('#titlesum').textContent = titleOn() ? `Title screen: ${first}, ${title.dur} s` : 'Title screen: off';
+}
+function titleChanged(ev){
+  const wasEmpty = !title.text.trim() && !title.sub.trim();
+  title.text = $('#tText').value; title.sub = $('#tSub').value;
+  const d = parseFloat($('#tDur').value); if (isFinite(d) && d >= 1 && d <= 30) title.dur = d;
+  title.bg = $('#tBg').value; title.color = $('#tColor').value; title.on = $('#tOn').checked;
+  // Typing a title turns the title screen on
+  if (wasEmpty && /^t(Text|Sub)$/.test(ev.target.id) && (title.text.trim() || title.sub.trim())) title.on = true;
+  loadTitleUI(); renderHead(); renderCard(); save();
+}
+['#tOn', '#tText', '#tSub', '#tDur', '#tBg', '#tColor'].forEach(id => $(id).addEventListener('input', titleChanged));
+$('#tFrame').onclick = () => {
+  if (!info) return;
+  title.bg = 'frame'; title.t = v.currentTime; loadTitleUI(); save();
+  if (title.text.trim() || title.sub.trim()) showCard(title.dur);
+};
+$('#tPrev').onclick = () => {
+  if (!info) return alert('Open a video first.');
+  if (!title.text.trim() && !title.sub.trim()) return flash('Type a title first');
+  v.pause(); showCard(title.dur);
+};
 
 async function pick(kind){
   try { return (await api('/api/pick', {kind})).path; }
@@ -1113,7 +1400,8 @@ async function startExport(preview){
   await saveNow();
   try {
     await api('/api/export', {
-      video: info.path, clips: r.map(([s, e]) => ({start: s, end: e})), preview,
+      video: info.path, clips: r.map(([s, e, cs]) => ({start: s, end: e, texts: textsIn(cs, s, e)})), preview,
+      title: titleOn() ? {text: title.text, sub: title.sub, dur: title.dur, bg: title.bg, t: title.t, color: title.color} : null,
       transition: exp.trans, fade: exp.trans === 'cut' ? 0 : exp.fade, end_fades: exp.ends,
       music, music_vol: exp.mvol, game_vol: exp.gvol,
       crop: zActive() ? {x: view.x, y: view.y, w: 1 / view.z, h: 1 / view.z} : null});
@@ -1193,7 +1481,7 @@ const pingTimer = setInterval(async () => {
 
 // ------------------------------------------------------------------ start
 (async () => {
-  loadDefaultsUI(); loadExpUI(); setRate(1); renderAll();
+  loadDefaultsUI(); loadExpUI(); loadTitleUI(); setRate(1); renderAll();
   requestAnimationFrame(loop);
   try {
     const s = await api('/api/state');
