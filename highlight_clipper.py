@@ -195,7 +195,7 @@ def crop_filter(c, info):
         fx, fy, fw, fh = (float(c[k]) for k in ("x", "y", "w", "h"))
     except (KeyError, TypeError, ValueError):
         return ""
-    if not (W and H) or not (0 < fw < 0.999 and 0 < fh < 0.999):
+    if not (W and H) or not (0 < fw <= 1 and 0 < fh <= 1) or (fw > 0.999 and fh > 0.999):
         return ""
     cw = max(16, int(W * fw) // 2 * 2)
     ch = max(16, int(H * fh) // 2 * 2)

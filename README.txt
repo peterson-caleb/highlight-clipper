@@ -49,16 +49,21 @@ Workflow
   4. Pick transition, music track and volumes, then Export.
   5. The reel saves next to the source video as <name>_highlights_<date>_<time>.mp4
 
-Zoom and crop
-  One zoom applies to the whole project, and the player shows exactly what will
-  export. Scroll on the video to zoom in where the cursor points (up to 6x).
-  Drag the video to pan. = and - zoom in and out from the center. Z turns the
-  crop off to see the full frame, and Z again brings it back. The Full frame
-  button in Export settings clears it.
-  The crop exports at its real pixel size with no upscaling. A 2x zoom on a
-  1280x720 video exports at 640x360. The badge at the bottom right of the video
-  shows the export size and turns orange under 540 pixels tall, where the reel
-  will look soft on a big screen. The zoom saves with the marks.
+Crop
+  One crop applies to the whole project. The player always shows the full
+  frame with the crop box on top; everything outside the box is dimmed and does
+  not export. Drag a corner or an edge of the video to crop, and drag inside the
+  box to move it. The Crop dropdown locks the shape (16:9, 4:3, 1:1, 4:5, 9:16)
+  or leaves it Free. Z turns the crop off and on. Full frame clears it.
+  The crop exports at its real pixel size with no upscaling: a 9:16 crop of a
+  1280x720 video exports at 404x720. The badge at the bottom right shows the
+  export size. The crop saves with the marks.
+
+View zoom
+  Scroll on the video to zoom the player in for a closer look (up to 4x), and
+  drag outside the crop box to pan. = and - zoom from the center, 0 resets.
+  View zoom only changes what you see; it never changes the export. It looks
+  grainy at high zoom because it enlarges the same source pixels.
 
 Reviewing the reel
   Zoom strip (below the video): shows about 60 s around the playhead so clips
@@ -79,7 +84,7 @@ Keys
   A            play all clips         R            review seams
   [ ]          before -/+ 0.5 s       ; '          after -/+ 0.5 s
   , .          move mark -/+ 0.5 s    Del          delete (Ctrl+Z undo)
-  Z            crop on, off           = -          zoom in, out
+  Z            crop on, off           = - 0        view zoom in, out, reset
 
 Files
   Marks autosave to <video>.highlights.json next to the video, so you can close
