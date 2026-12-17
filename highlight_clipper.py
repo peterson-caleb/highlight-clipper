@@ -128,7 +128,7 @@ class Job:
     def snapshot(self):
         with self.lock:
             return {"state": self.state, "kind": self.kind, "message": self.message, "progress": round(self.progress, 4),
-                    "output": self.output, "error": self.error,
+                    "output": self.output, "error": self.error, "started": self.started,
                     "elapsed": round(time.time() - self.started, 1) if self.started else 0}
 
 
@@ -368,8 +368,43 @@ def unique_path(folder, stem, suffix=".mp4"):
     return out
 
 
-def join_worker(paths):
-    """Losslessly join segments (e.g. LiveBarn 30 minute downloads) in the given order."""
+def old_segments(project):
+    """Segment names and start times of an earlier join, from its sidecar."""
+    seams = project.get("seams") or []
+    segs = project.get("segments") or []
+    if len(segs) != len(seams) + 1:
+        segs = [seams[0]["from"]] + [s["to"] for s in seams] if seams else []
+    starts = [0.0] + [float(s["t"]) for s in seams]
+    return [os.path.normcase(os.path.basename(x)) for x in segs], starts
+
+
+def carry_clips(project, paths, infos):
+    """Move highlights from an earlier join onto the new segment order.
+
+    Each clip keeps its offset inside the segment it was marked in. Clips in a
+    segment that is no longer in the join are dropped."""
+    names, starts = old_segments(project)
+    new_start, acc = {}, 0.0
+    for p, inf in zip(paths, infos):
+        new_start.setdefault(os.path.normcase(os.path.basename(p)), acc)
+        acc += inf["duration"]
+    kept, dropped = [], 0
+    for c in project.get("clips") or []:
+        t = float(c.get("t") or 0)
+        i = max([k for k, s in enumerate(starts) if s <= t] or [0])
+        if i >= len(names) or names[i] not in new_start:
+            dropped += 1
+            continue
+        kept.append({**c, "t": round(new_start[names[i]] + t - starts[i], 3)})
+    return kept, dropped
+
+
+def join_worker(job):
+    """Losslessly join segments (e.g. LiveBarn 30 minute downloads) in the given order.
+
+    With job["replace"], the new file replaces an earlier join of the same game:
+    its highlights move to the new order, then the old file is deleted."""
+    paths, replace = job["paths"], job.get("replace")
     tmp = tempfile.mkdtemp(prefix="hlclip_")
     part = None
     try:
@@ -399,6 +434,34 @@ def join_worker(paths):
             args += ["-map", "0:a:0"]
         args += ["-c", "copy", "-f", "mp4", part]
         run_ff(args, total, 0.0, 1.0, f"Joining {len(paths)} segments", tmp, os.path.join(tmp, "log.txt"))
+        project, notes = {"version": 1, "clips": []}, []
+        if replace:
+            try:
+                old = json.loads(Path(sidecar(replace)).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                old = {}
+            project["clips"], dropped = carry_clips(old, paths, infos)
+            for k in ("music", "export", "view"):
+                if k in old:
+                    project[k] = old[k]
+            if project["clips"]:
+                notes.append(f"moved {len(project['clips'])} highlights")
+            if dropped:
+                notes.append(f"dropped {dropped} highlights from removed segments")
+            try:
+                os.remove(replace)
+                ALLOWED.discard(pkey(replace))
+                try:
+                    os.remove(sidecar(replace))
+                except OSError:
+                    pass
+                # Keep the old name when it was this game's join name.
+                rp = Path(replace)
+                if rp.parent == folder and re.fullmatch(re.escape(first.stem) + r"_joined(_\d+)?\.mp4", rp.name, re.I):
+                    out = rp
+                notes.append("old joined file replaced")
+            except OSError as e:
+                notes.append(f"could not delete the old joined file ({e.strerror or e})")
         os.replace(part, out)
         part = None
         ALLOWED.add(pkey(str(out)))
@@ -408,15 +471,14 @@ def join_worker(paths):
             acc += infos[i]["duration"]
             seams.append({"t": round(acc, 3), "from": os.path.basename(paths[i]),
                           "to": os.path.basename(paths[i + 1])})
+        project.update(seams=seams, segments=paths)
         try:
-            Path(sidecar(str(out))).write_text(
-                json.dumps({"version": 1, "clips": [], "seams": seams, "segments": paths}, indent=1),
-                encoding="utf-8")
+            Path(sidecar(str(out))).write_text(json.dumps(project, indent=1), encoding="utf-8")
         except OSError:
             pass
         with JOB.lock:
             JOB.state, JOB.progress, JOB.output = "done", 1.0, str(out)
-            JOB.message = f"Joined {len(paths)} segments, {total / 60:.1f} min"
+            JOB.message = f"Joined {len(paths)} segments, {total / 60:.1f} min" + "".join(f", {n}" for n in notes)
     except Cancelled:
         with JOB.lock:
             JOB.state, JOB.message = "cancelled", "Join cancelled"
@@ -637,7 +699,19 @@ class Handler(BaseHTTPRequestHandler):
                 missing = [p for p in paths if not os.path.isfile(p)]
                 if missing:
                     return self.send_json({"error": f"File not found: {missing[0]}"}, 404)
-                if not start_job("join", join_worker, paths):
+                replace = clean_path(body.get("replace")) or None
+                if replace:
+                    if pkey(replace) not in ALLOWED or not os.path.isfile(replace):
+                        return self.send_json({"error": "Open the joined video first"}, 400)
+                    if pkey(replace) in {pkey(p) for p in paths}:
+                        return self.send_json({"error": "The joined video cannot be one of its own segments"}, 400)
+                    try:
+                        old = json.loads(Path(sidecar(replace)).read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        old = {}
+                    if not old.get("seams"):
+                        return self.send_json({"error": "That video was not joined here, so it will not be replaced"}, 400)
+                if not start_job("join", join_worker, {"paths": paths, "replace": replace}):
                     return self.send_json({"error": "Another job is already running"}, 409)
                 return self.send_json({"ok": True})
 
