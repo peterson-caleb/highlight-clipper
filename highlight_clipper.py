@@ -207,6 +207,7 @@ def crop_filter(c, info):
 def export_worker(req):
     tmp = tempfile.mkdtemp(prefix="hlclip_")
     log = os.path.join(tmp, "ffmpeg_log.txt")
+    part = None
     try:
         src = req["video"]
         info = probe(src)
@@ -324,14 +325,9 @@ def export_worker(req):
         else:
             graph_args = ["-filter_complex", graph]
 
-        tmp_out = os.path.join(tmp, "reel.mp4")
-        args = inputs + graph_args + [
-            "-map", "[vout]", "-map", "[aout]", "-t", f"{L:.3f}",
-            "-c:v", "libx264"] + enc2 + ["-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", tmp_out]
-        run_ff(args, L, s1 / weight, 1 - s1 / weight, "Preview: joining clips" if preview else "Joining clips",
-               tmp, log)
-
+        # Write the reel straight into its destination folder. A file made inside the mkdtemp
+        # folder and then moved keeps that folder's owner only access list on Windows
+        # (Python 3.12.4+), so Explorer and VLC could not open it.
         if preview:
             pdir = Path(tempfile.gettempdir()) / "highlight_clipper_preview"
             pdir.mkdir(exist_ok=True)
@@ -343,7 +339,16 @@ def export_worker(req):
             final = pdir / f"preview_{datetime.now():%Y%m%d_%H%M%S}.mp4"
         else:
             final = output_path_for(src)
-        shutil.move(tmp_out, final)
+        part = str(final) + ".part"
+        args = inputs + graph_args + [
+            "-map", "[vout]", "-map", "[aout]", "-t", f"{L:.3f}",
+            "-c:v", "libx264"] + enc2 + ["-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4", part]
+        run_ff(args, L, s1 / weight, 1 - s1 / weight, "Preview: joining clips" if preview else "Joining clips",
+               tmp, log)
+
+        os.replace(part, final)
+        part = None
         ALLOWED.add(pkey(str(final)))
         with JOB.lock:
             JOB.state, JOB.progress, JOB.output = "done", 1.0, str(final)
@@ -355,6 +360,11 @@ def export_worker(req):
         with JOB.lock:
             JOB.state, JOB.error, JOB.message = "error", str(e), "Export failed"
     finally:
+        if part and os.path.exists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
         shutil.rmtree(tmp, ignore_errors=True)
 
 
