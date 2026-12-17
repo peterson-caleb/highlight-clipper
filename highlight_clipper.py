@@ -185,23 +185,150 @@ def output_path_for(src):
     return folder / f"{Path(src).stem}_highlights_{datetime.now():%Y%m%d_%H%M%S}.mp4"
 
 
-def crop_filter(c, info):
-    """ffmpeg crop filter for a box given as fractions of the frame {x, y, w, h}, or "" for none.
-    Width and height round down to even numbers, which H.264 with yuv420p requires."""
+def crop_box(c, info):
+    """Crop box (w, h, x, y) in source pixels for a box given as fractions of the frame {x, y, w, h},
+    or None for no crop. Width and height round down to even numbers, which H.264 with yuv420p requires."""
     if not isinstance(c, dict):
-        return ""
+        return None
     W, H = int(info.get("width") or 0), int(info.get("height") or 0)
     try:
         fx, fy, fw, fh = (float(c[k]) for k in ("x", "y", "w", "h"))
     except (KeyError, TypeError, ValueError):
-        return ""
+        return None
     if not (W and H) or not (0 < fw <= 1 and 0 < fh <= 1) or (fw > 0.999 and fh > 0.999):
-        return ""
+        return None
     cw = max(16, int(W * fw) // 2 * 2)
     ch = max(16, int(H * fh) // 2 * 2)
     x = min(max(0, round(W * fx)), W - cw)
     y = min(max(0, round(H * fy)), H - ch)
-    return f"crop={cw}:{ch}:{x}:{y}"
+    return cw, ch, x, y
+
+
+# ----------------------------------------------------------------------------- text on video
+
+FONT_DIRS = ([Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"] if os.name == "nt" else
+             [Path("/System/Library/Fonts/Supplemental"), Path("/Library/Fonts"),
+              Path("/usr/share/fonts/truetype/dejavu"), Path("/usr/share/fonts/truetype/liberation")])
+FONT_NAMES = {True: ["segoeuib.ttf", "arialbd.ttf", "Arial Bold.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"],
+              False: ["segoeui.ttf", "arial.ttf", "Arial.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf"]}
+TITLE_SIZE, SUB_SIZE, LINE_H = 0.10, 0.055, 1.25  # sizes are fractions of the frame height; index.html uses the same
+
+
+def find_font(bold):
+    for d in FONT_DIRS:
+        for n in FONT_NAMES[bold]:
+            if (d / n).is_file():
+                return d / n
+    return None
+
+
+_CAPS = None
+
+
+def drawtext_caps():
+    """Whether this ffmpeg has the drawtext filter, and whether it knows y_align (ffmpeg 6.1 and later)."""
+    global _CAPS
+    if _CAPS is None:
+        out = ""
+        if FFMPEG:
+            try:
+                r = subprocess.run([FFMPEG, "-hide_banner", "-h", "filter=drawtext"], capture_output=True,
+                                   text=True, creationflags=NOWIN, timeout=20)
+                out = r.stdout + r.stderr
+            except (OSError, subprocess.SubprocessError):
+                pass
+        _CAPS = {"ok": "textfile" in out, "yalign": "y_align" in out}
+    return _CAPS
+
+
+def text_lines(s):
+    return str(s or "").replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")
+
+
+def title_items(t):
+    """Title card text as overlay items, stacked and centered. index.html lays it out the same way."""
+    color = t.get("color", "#ffffff")
+    text, sub = str(t.get("text") or "").strip(), str(t.get("sub") or "").strip()
+    nt = len(text_lines(text)) if text else 0
+    ns = len(text_lines(sub)) if sub else 0
+    bt, bs = nt * LINE_H * TITLE_SIZE, ns * LINE_H * SUB_SIZE
+    gap = 0.5 * SUB_SIZE if nt and ns else 0.0
+    top = 0.5 - (bt + gap + bs) / 2
+    items = []
+    if nt:
+        items.append({"text": text, "x": 0.5, "y": top + bt / 2, "size": TITLE_SIZE, "color": color, "bold": True})
+    if ns:
+        items.append({"text": sub, "x": 0.5, "y": top + bt + gap + bs / 2, "size": SUB_SIZE, "color": color,
+                      "bold": False})
+    return items
+
+
+class TextDrawer:
+    """Builds drawtext filters. Each line goes in its own text file inside the job folder, and the
+    fonts are copied there too, so nothing in the filter needs path or quote escaping."""
+
+    def __init__(self, tmp, out_h):
+        caps = drawtext_caps()
+        if not caps["ok"]:
+            raise RuntimeError("This ffmpeg has no drawtext filter, so it cannot put text on the video. "
+                               "Install a full build (winget install Gyan.FFmpeg) or clear the text and title.")
+        self.tmp, self.h, self.yalign, self.n = tmp, out_h, caps["yalign"], 0
+        self.fonts = {}
+        for bold in (True, False):
+            f = find_font(bold) or find_font(not bold)
+            if f:
+                name = f"font_{'b' if bold else 'r'}{f.suffix.lower()}"
+                shutil.copyfile(f, os.path.join(tmp, name))
+                self.fonts[bold] = name
+
+    def filters(self, item, a=None, b=None, length=None):
+        """drawtext filters for one item, shown from a to b seconds (None: always)."""
+        lines = text_lines(item.get("text"))
+        if not any(ln.strip() for ln in lines):
+            return []
+        h = self.h
+        size = min(0.3, max(0.02, float(item.get("size") or 0.065)))
+        fx = min(1.0, max(0.0, float(item.get("x", 0.5))))
+        fy = min(1.0, max(0.0, float(item.get("y", 0.85))))
+        color = str(item.get("color") or "#ffffff")
+        color = color[1:].upper() if re.fullmatch(r"#[0-9a-fA-F]{6}", color) else "FFFFFF"
+        fs = max(8, round(size * h))
+        lh = round(fs * LINE_H)
+        m = round(0.02 * h)  # keep text this far from the frame edges
+        top = min(max(m, round(fy * h - len(lines) * lh / 2)), max(m, h - m - len(lines) * lh))
+        # With y_align=font, y is the font's ascent line; center the font's height (about 1.2 em) in the line.
+        off = round((lh - 1.2 * fs) / 2) if self.yalign else round((lh - fs) / 2)
+        common = []
+        font = self.fonts.get(bool(item.get("bold", True)))
+        if font:
+            common.append(f"fontfile={font}")
+        common += ["expansion=none", f"fontsize={fs}", f"fontcolor=0x{color}"]
+        if item.get("style") == "box":
+            common += ["box=1", "boxcolor=black@0.55", f"boxborderw={max(1, round(fs * 0.18))}"]
+        else:
+            common += [f"borderw={max(1, round(fs * 0.07))}", "bordercolor=black@0.85"]
+        if self.yalign:
+            common.append("y_align=font")
+        if a is not None and b is not None:
+            common.append(f"enable='between(t,{a:.3f},{b:.3f})'")
+            fades = []
+            if a > 0.05:
+                fades.append(f"(t-{a:.3f})/0.25")
+            if length is None or b < length - 0.05:
+                fades.append(f"({b:.3f}-t)/0.25")
+            if fades:
+                expr = fades[0] if len(fades) == 1 else f"min({fades[0]},{fades[1]})"
+                common.append(f"alpha='min(1,{expr})'")
+        out = []
+        for k, line in enumerate(lines):
+            if not line.strip():
+                continue
+            fn = f"text_{self.n:04d}.txt"
+            self.n += 1
+            Path(self.tmp, fn).write_text(line, encoding="utf-8")
+            out.append("drawtext=" + ":".join([f"textfile={fn}"] + common + [
+                f"x='max({m},min(w-text_w-{m},w*{fx:.4f}-text_w/2))'", f"y={top + k * lh + off}"]))
+        return out
 
 
 def export_worker(req):
@@ -219,7 +346,8 @@ def export_worker(req):
             if src_dur:
                 e = min(src_dur, e)
             if e - s >= 0.2:
-                clips.append((s, e))
+                texts = [x for x in (c.get("texts") or []) if isinstance(x, dict) and str(x.get("text") or "").strip()]
+                clips.append((s, e, texts))
         if not clips:
             raise RuntimeError("No usable clips. Each clip must be at least 0.2 s long.")
 
@@ -235,41 +363,78 @@ def export_worker(req):
         end_fades = bool(req.get("end_fades", True))
         preview = bool(req.get("preview"))  # fast low res render with the real transitions and music
         scale = "scale=-2:540" if preview else "scale=trunc(iw/2)*2:trunc(ih/2)*2"
-        crop = crop_filter(req.get("crop"), info)
-        if crop:
+        out_h = 540 if preview else int(info.get("height") or 0) // 2 * 2
+        cb = crop_box(req.get("crop"), info)
+        if cb:
             # One crop for the whole reel, kept at its native pixel size (no upscale). Preview
             # only shrinks to 540 high; it never enlarges a small crop.
-            scale = "scale=-2:'trunc(min(540,ih)/2)*2'" if preview else "null"
-            scale = crop + "," + scale
+            scale = f"crop={cb[0]}:{cb[1]}:{cb[2]}:{cb[3]}," + ("scale=-2:'trunc(min(540,ih)/2)*2'" if preview else "null")
+            out_h = min(540, cb[1]) // 2 * 2 if preview else cb[1]
+        title = req.get("title") if isinstance(req.get("title"), dict) else None
+        titems = title_items(title) if title else []
+        tdur = min(30.0, max(1.0, float(title.get("dur") or 4))) if titems else 0.0
+        drawer = TextDrawer(tmp, out_h) if titems or any(c[2] for c in clips) else None
         enc1 = ["-preset", "ultrafast", "-crf", "26"] if preview else ["-preset", "veryfast", "-crf", "16"]
         enc2 = ["-preset", "ultrafast", "-crf", "26"] if preview else ["-preset", "medium", "-crf", "20"]
 
-        n = len(clips)
-        s1 = sum(e - s for s, e in clips)
-        l_est = max(1.0, s1 - F * (n - 1))
+        nclips = len(clips)
+        s1 = sum(e - s for s, e, _ in clips) + tdur
+        l_est = max(1.0, s1 - F * (nclips - (0 if titems else 1)))
         weight = s1 + 2.0 * l_est  # stage 2 uses a slower preset, so weight it heavier
 
-        # Stage 1: frame accurate cut of each clip to a normalized intermediate.
         done = 0.0
         parts = []
         fps_str = info["fps_str"]
-        for i, (s, e) in enumerate(clips):
+        tag = "Preview: " if preview else ""
+
+        # Title card: black or a blurred, darkened still from the video, run through the same
+        # crop and scale as the clips so the sizes match for the transitions.
+        if titems:
+            if title.get("bg") == "frame":
+                bt = min(max(0.0, float(title.get("t") or 0)), max(0.0, src_dur - 0.2))
+                run_ff(["-ss", f"{bt:.3f}", "-i", src, "-frames:v", "1", "title_bg.png"], 1, 0, 0,
+                       f"{tag}Making the title", tmp, log)
+                bg_in = ["-loop", "1", "-framerate", fps_str, "-i", "title_bg.png"]
+                look = f",gblur=sigma={max(1.0, out_h / 60):.1f},drawbox=c=black@0.45:t=fill"
+            else:
+                bg_in = ["-f", "lavfi", "-i", f"color=c=black:s={info['width']}x{info['height']}:r={fps_str}"]
+                look = ""
+            tf = [f for it in titems for f in drawer.filters(it)]
+            args = bg_in + ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{tdur:.3f}",
+                            "-map", "0:v:0", "-map", "1:a:0",
+                            "-vf", f"fps={fps_str},{scale},setsar=1{look}," + ",".join(tf + ["format=yuv420p"]),
+                            "-c:v", "libx264"] + enc1 + ["-c:a", "aac", "-b:a", "192k", "title.mp4"]
+            run_ff(args, tdur, 0, tdur / weight, f"{tag}Making the title", tmp, log)
+            done += tdur
+            parts.append("title.mp4")
+
+        # Stage 1: frame accurate cut of each clip to a normalized intermediate, with its text drawn on.
+        for i, (s, e, texts) in enumerate(clips):
             d = e - s
             out = f"clip_{i:03d}.mp4"
+            tf = []
+            for x in texts:
+                try:
+                    a, b = max(0.0, float(x.get("a") or 0)), min(d, float(x.get("b", d)))
+                except (TypeError, ValueError):
+                    continue
+                if b - a >= 0.1:
+                    tf += drawer.filters(x, a, b, d)
             args = ["-ss", f"{s:.3f}", "-i", src]
             if not info["has_audio"]:
                 args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
             args += ["-t", f"{d:.3f}",
                      "-map", "0:v:0", "-map", "0:a:0" if info["has_audio"] else "1:a:0",
-                     "-vf", f"fps={fps_str},{scale},setsar=1,format=yuv420p",
+                     "-vf", f"fps={fps_str},{scale},setsar=1," + ",".join(tf + ["format=yuv420p"]),
                      "-af", "aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo,apad",
                      "-c:v", "libx264"] + enc1 + ["-c:a", "aac", "-b:a", "192k", out]
             run_ff(args, d, done / weight, d / weight,
-                   f"{'Preview: cutting' if preview else 'Cutting'} clip {i + 1} of {n}", tmp, log)
+                   f"{'Preview: cutting' if preview else 'Cutting'} clip {i + 1} of {nclips}", tmp, log)
             done += d
             parts.append(out)
 
         # Stage 2: join with transitions, mix music, final encode.
+        n = len(parts)
         ds = [video_stream_duration(os.path.join(tmp, p)) for p in parts]
         if n > 1 and F > 0:
             F = min(F, 0.45 * min(ds))
@@ -352,7 +517,8 @@ def export_worker(req):
         ALLOWED.add(pkey(str(final)))
         with JOB.lock:
             JOB.state, JOB.progress, JOB.output = "done", 1.0, str(final)
-            JOB.message = f"{'Preview ready' if preview else 'Done'}: {n} clips, {L:.1f} s"
+            JOB.message = (f"{'Preview ready' if preview else 'Done'}: {nclips} clips"
+                           f"{' and a title' if titems else ''}, {L:.1f} s")
     except Cancelled:
         with JOB.lock:
             JOB.state, JOB.message = "cancelled", "Export cancelled"
@@ -451,7 +617,7 @@ def join_worker(job):
             except (OSError, ValueError):
                 old = {}
             project["clips"], dropped = carry_clips(old, paths, infos)
-            for k in ("music", "export", "view"):
+            for k in ("music", "export", "view", "crop", "title"):
                 if k in old:
                     project[k] = old[k]
             if project["clips"]:
@@ -666,6 +832,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if u.path == "/api/state":
                 return self.send_json({"app": "highlight-clipper", "ffmpeg": bool(FFMPEG and FFPROBE),
+                                       "drawtext": drawtext_caps()["ok"],
                                        "initial": getattr(self.server, "initial", None)})
             if u.path == "/api/export":
                 return self.send_json(JOB.snapshot())

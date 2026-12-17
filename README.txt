@@ -43,7 +43,7 @@ LiveBarn downloads
   current order. Seam N sits between blocks N and N+1. Move blocks with the
   arrows and click Rejoin and open. With "Replace the old joined file" ticked,
   the bad join is deleted after the new one is made, and any highlights you
-  already marked move with their blocks, and the zoom, music and export
+  already marked move with their blocks, and the crop, music and export
   settings carry over. Highlights in a block you removed are dropped.
 
 Workflow
@@ -71,6 +71,30 @@ View zoom
   View zoom only changes what you see; it never changes the export. It looks
   grainy at high zoom because it enlarges the same source pixels.
 
+Text on the video
+  Select a clip and press T (or + Add text on its card). Type the text; Enter
+  starts a new line, Escape finishes. If the playhead is inside the clip, the
+  text starts there; otherwise it runs from the clip start. It runs to the clip
+  end unless you set "to". Shows from/to are seconds into the clip; blank means
+  the clip's start or end. From here and To here use the playhead.
+  Drag the text on the video to place it, or use Top, Middle, Bottom. Sizes S,
+  M, L, XL scale with the export size, so they look the same at any crop. Pick
+  Outline (white text, dark edge) or Box (dark box behind it) and a color.
+  Text fades in and out over 0.25 s unless it starts or ends with the clip.
+  A clip can hold several texts. Text belongs to its clip: it moves with the
+  mark, stays inside the clip's before and after window, and goes away if the
+  clip is excluded or deleted. A yellow bar in the zoom strip shows when each
+  text is on screen. When paused, the selected text shows faintly even outside
+  its time, so you can always place it.
+
+Title screen
+  Open Title screen on the right. Type a title and an optional subtitle (date,
+  score). It shows at the start of the reel for the set seconds, then uses the
+  reel's transition into the first clip. Background is black, or a blurred and
+  darkened frame from the video: move the playhead to a good frame and click
+  Use frame here. Preview title shows it on the player; Play all starts with
+  it; click it to skip. The title saves with the marks for that video.
+
 Reviewing the reel
   Zoom strip (below the video): shows about 60 s around the playhead so clips
   are readable on a full game. Mouse wheel zooms. Drag a clip's edge to trim it.
@@ -91,6 +115,7 @@ Keys
   [ ]          before -/+ 0.5 s       ; '          after -/+ 0.5 s
   , .          move mark -/+ 0.5 s    Del          delete (Ctrl+Z undo)
   Z            crop on, off           = - 0        view zoom in, out, reset
+  T            add text to the selected clip
 
 Files
   Marks autosave to <video>.highlights.json next to the video, so you can close

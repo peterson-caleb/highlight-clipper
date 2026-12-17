@@ -41,6 +41,7 @@ jobs:
           Copy-Item (Get-ChildItem ffmpeg_dl -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName .
           Copy-Item (Get-ChildItem ffmpeg_dl -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName .
           .\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          if (-not (.\ffmpeg.exe -hide_banner -filters | Select-String 'drawtext')) { throw 'This ffmpeg build has no drawtext filter (needed for text and titles)' }
 
       - name: Build exe
         run: >
@@ -62,6 +63,7 @@ jobs:
           }
           if (-not $state) { throw 'The exe did not start its server within 60 s' }
           if (-not $state.ffmpeg) { throw 'ffmpeg was not found inside the exe' }
+          if (-not $state.drawtext) { throw 'The bundled ffmpeg cannot draw text' }
           $page = Invoke-WebRequest http://127.0.0.1:8765/ -UseBasicParsing
           if ($page.Content -notmatch 'Highlight Clipper') { throw 'index.html was not served' }
           Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8765/api/quit -ContentType 'application/json' -Body '{}' | Out-Null
