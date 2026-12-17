@@ -27,7 +27,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 440px;grid-template-rows:minm
 #cropbox{position:absolute;box-shadow:0 0 0 9999px #000000a0;outline:calc(1px / var(--z)) solid #ffffffd0;cursor:move;touch-action:none}
 #cropbox.full{box-shadow:none;outline:calc(1px / var(--z)) dashed #ffffff40;cursor:inherit}
 #cropbox.off{display:none}
-#cropbox .h{position:absolute;width:calc(16px / var(--z));height:calc(16px / var(--z));background:#fff;border:calc(1px / var(--z)) solid #000;opacity:.85}
+#cropbox .h{position:absolute;width:calc(16px / var(--z));height:calc(16px / var(--z));background:#fff;border:calc(1px / var(--z)) solid #000}
 #cropbox.full .h{opacity:.45}
 #cropbox .h.e,#cropbox .h.w{width:calc(8px / var(--z));height:calc(28px / var(--z));top:calc(50% - 14px / var(--z))}
 #cropbox .h.n,#cropbox .h.s{width:calc(28px / var(--z));height:calc(8px / var(--z));left:calc(50% - 14px / var(--z))}
@@ -44,7 +44,7 @@ main{flex:1;display:grid;grid-template-columns:1fr 440px;grid-template-rows:minm
 #empty{position:absolute;color:var(--mute);text-align:center;padding:20px}
 #bar{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
 .rate{min-width:44px;padding:5px 6px}
-.rate.on{background:var(--acc);color:#04111f;border-color:var(--acc)}
+#btnCrop.on,.rate.on{background:var(--acc);color:#04111f;border-color:var(--acc)}
 #time{font-family:Consolas,ui-monospace,monospace;margin-left:auto;color:var(--mute)}
 #zoom{width:100%;height:70px;display:block;border:1px solid var(--line);border-radius:6px;background:#0e1115;touch-action:none}
 #tl{position:relative;height:26px;touch-action:none;background:#0e1115;border:1px solid var(--line);border-radius:6px;cursor:pointer;overflow:hidden}
@@ -159,11 +159,11 @@ textarea{resize:none}
       <button id="btnPlay">Play</button>
       <span id="rates"></span>
       <button id="btnMark" class="primary">Mark (M)</button>
-      <span class="small" style="margin-left:10px">Crop</span>
+      <button id="btnCrop" style="margin-left:10px" title="Put a crop box on the video, then drag its corners or edges">Crop</button>
       <select id="aspect" title="Shape of the crop box. Free lets every edge move on its own.">
         <option value="free">Free</option><option value="1.7778">16:9</option><option value="1.3333">4:3</option>
         <option value="1">1:1</option><option value="0.8">4:5</option><option value="0.5625">9:16</option></select>
-      <button id="btnCropOff" title="Clear the crop and export the whole frame">Full frame</button>
+      <button id="btnCropOff" title="Remove the crop and export the whole frame">Remove crop</button>
       <span id="time">0:00.0 / 0:00.0</span>
     </div>
     <canvas id="zoom" title="Zoomed view around the playhead. Drag clip edges to trim. Mouse wheel zooms."></canvas>
@@ -365,9 +365,9 @@ const sortClips = () => clips.sort((a, b) => a.t - b.t);
 const modalOpen = () => !$('#joinp').hidden || !$('#prevp').hidden || !$('#mergep').hidden;
 
 let flashT = null;
-function flash(msg){
+function flash(msg, ms){
   const f = $('#flash'); f.textContent = msg; f.style.opacity = 1;
-  clearTimeout(flashT); flashT = setTimeout(() => f.style.opacity = 0, 1000);
+  clearTimeout(flashT); flashT = setTimeout(() => f.style.opacity = 0, ms || 1000);
 }
 function dip(){
   const d = $('#dip');
@@ -868,7 +868,7 @@ function layoutVideo(){
   ob = {w: oc.w * w, h: oc.h * h};
   Object.assign($('#oarea').style, {left: oc.x * 100 + '%', top: oc.y * 100 + '%', width: oc.w * 100 + '%', height: oc.h * 100 + '%'});
   Object.assign(cbox.style, {left: crop.x * 100 + '%', top: crop.y * 100 + '%', width: crop.w * 100 + '%', height: crop.h * 100 + '%'});
-  cbox.classList.toggle('off', !info || !crop.on);
+  cbox.classList.toggle('off', !info || !crop.on || isFull());
   cbox.classList.toggle('full', isFull());
   const zb = $('#zbadge'), [cw, ch] = cropPx();
   const parts = [];
@@ -880,6 +880,7 @@ function layoutVideo(){
   zb.title = 'Export size in pixels. The crop keeps the source pixels as they are; nothing is enlarged.';
   $('#aspect').value = crop.aspect;
   $('#btnCropOff').disabled = isFull();
+  $('#btnCrop').classList.toggle('on', cropActive());
 }
 function cropChanged(){ fixCrop(); layoutVideo(); loadExpUI(); save(); }
 // Ratio as a fraction of the frame: (w * W) / (h * H) = r  ->  w / h = r * H / W
@@ -920,6 +921,7 @@ function applyAspect(a){
     const cx = crop.x + crop.w / 2, cy = crop.y + crop.h / 2;
     let w = Math.min(1, k), hh = w / k;
     if (hh > 1) { hh = 1; w = k; }
+    if (w > 0.999 && hh > 0.999) { w = hh = 0.8; }  // same shape as the video: start smaller so the box shows
     crop.w = w; crop.h = hh; crop.x = clamp(cx - w / 2, 0, 1 - w); crop.y = clamp(cy - hh / 2, 0, 1 - hh);
     crop.on = true;
   }
@@ -927,7 +929,7 @@ function applyAspect(a){
 }
 function toggleCrop(){
   if (!info) return;
-  if (isFull()) return flash('No crop set. Drag a corner of the video to crop.');
+  if (isFull()) return flash('No crop set. Click Crop under the video.');
   crop.on = !crop.on; cropChanged();
   flash(crop.on ? 'Crop on' : 'Crop off, full frame');
 }
@@ -947,6 +949,19 @@ cbox.addEventListener('pointermove', ev => {
 function endCropDrag(){ if (!cdrag) return; cdrag = null; cropChanged(); }
 cbox.addEventListener('pointerup', endCropDrag);
 cbox.addEventListener('pointercancel', endCropDrag);
+function startCrop(){
+  if (!info) return;
+  if (!crop.on && !isFull()) { crop.on = true; cropChanged(); return flash('Crop back on'); }
+  if (isFull()) {
+    const k = fracRatio();
+    let w = 0.8, hh = 0.8;
+    if (k) { w = Math.min(1, k); hh = w / k; if (hh > 1) { hh = 1; w = k; } w *= 0.8; hh *= 0.8; }
+    crop = {...crop, x: (1 - w) / 2, y: (1 - hh) / 2, w, h: hh, on: true};
+    cropChanged();
+  }
+  flash('Drag the white corners or edges to crop. Drag inside the box to move it.', 5000);
+}
+$('#btnCrop').onclick = startCrop;
 $('#aspect').addEventListener('change', e => { applyAspect(e.target.value); e.target.blur(); });
 $('#btnCropOff').onclick = () => { crop = {x: 0, y: 0, w: 1, h: 1, on: true, aspect: 'free'}; cropChanged(); };
 // View zoom: player only. Keeps the frame point under (fx, fy) fixed; fx, fy are 0..1 across the visible box.

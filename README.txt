@@ -58,9 +58,10 @@ Workflow
 Crop
   One crop applies to the whole project. The player always shows the full
   frame with the crop box on top; everything outside the box is dimmed and does
-  not export. Drag a corner or an edge of the video to crop, and drag inside the
-  box to move it. The Crop dropdown locks the shape (16:9, 4:3, 1:1, 4:5, 9:16)
-  or leaves it Free. Z turns the crop off and on. Full frame clears it.
+  not export. Click Crop under the video to put a box on it, then drag the white
+  corners or edges to size it, and drag inside the box to move it. The dropdown
+  next to Crop locks the shape (16:9, 4:3, 1:1, 4:5, 9:16) or leaves it Free.
+  Z turns the crop off and on. Remove crop clears it.
   The crop exports at its real pixel size with no upscaling: a 9:16 crop of a
   1280x720 video exports at 404x720. The badge at the bottom right shows the
   export size. The crop saves with the marks.
