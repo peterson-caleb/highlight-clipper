@@ -103,6 +103,8 @@ details[open]>summary{margin-bottom:8px}
 .jrow{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line)}
 .jrow:last-child{border-bottom:0}
 .jrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jrow .was{color:var(--warn)}
+#jrep{display:flex;gap:6px;align-items:center}
 .jrow button{padding:2px 7px}
 .jprog{height:8px;background:#0e1115;border-radius:4px;overflow:hidden}
 .jprog>div{height:100%;width:0;background:var(--ok);transition:width .3s}
@@ -214,11 +216,12 @@ details[open]>summary{margin-bottom:8px}
 
 <div id="joinp" class="modal" hidden>
   <div class="mbox">
-    <h3>Join segments into one video</h3>
-    <div class="small">Add the 30 minute downloads for one game. They join in the order shown with no re-encoding, so quality stays the same. The joined file saves next to the first segment, then opens here with its seams marked for review.</div>
+    <h3 id="jtitle">Join segments into one video</h3>
+    <div id="jhelp" class="small"></div>
     <div id="jlist"></div>
     <div id="jtot" class="small"></div>
     <div class="row"><button id="jAdd">Add files</button><button id="jClear">Clear</button><span style="flex:1"></span><button id="jClose">Close</button><button id="jGo" class="primary">Join and open</button></div>
+    <label id="jrep" class="small" hidden><input id="jrepl" type="checkbox" checked> Replace the old joined file. Highlights move with their segments.</label>
     <div id="jstat" class="small"></div>
     <div class="jprog"><div></div></div>
   </div>
@@ -256,6 +259,7 @@ let clips = [];           // {id, t, pre, post, label, on}
 let sel = -1;
 let music = '';
 let seams = [];           // join points in a joined video: {t, from, to}
+let segments = [];        // full paths of the files a joined video was made from, in order
 let rate = 1;
 let win = null;           // windowed playback: {end, rate, marker, queue, dip}
 let nextId = 1;
@@ -315,7 +319,7 @@ function dip(){
 // ------------------------------------------------------------------ persistence
 let saveT = null;
 function projectData(){
-  return {version: 1, clips: clips.map(({t, pre, post, label, on}) => ({t, pre, post, label, on})), music, export: exp, seams, mergeChoices, crop};
+  return {version: 1, clips: clips.map(({t, pre, post, label, on}) => ({t, pre, post, label, on})), music, export: exp, seams, segments, mergeChoices, crop};
 }
 function save(){
   if (!info) return;
@@ -349,6 +353,7 @@ async function openVideo(p){
     sortClips();
     music = pr.music || '';
     seams = Array.isArray(pr.seams) ? pr.seams : [];
+    segments = Array.isArray(pr.segments) && pr.segments.length === seams.length + 1 ? pr.segments : [];
     if (pr.export) Object.assign(exp, pr.export);
     if (!['ask', 'merge', 'separate'].includes(exp.overlap)) exp.overlap = 'ask';
     delete exp.merge;
@@ -684,11 +689,13 @@ function renderSeams(){
   bar.hidden = !seams.length;
   if (!seams.length) { bar.innerHTML = ''; return; }
   bar.innerHTML = `<div class="small">Joined from ${seams.length + 1} segments. Check each seam runs in order with no repeat or jump.</div>
-    <div class="row"><button class="primary" data-k="all">Review all seams (R)</button>` +
-    seams.map((s, k) => `<button data-k="${k}" title="${esc(s.from)} into ${esc(s.to)}">Seam ${k + 1} at ${fmt(s.t)}</button>`).join('') + `</div>`;
+    <div class="row" style="flex-wrap:wrap"><button class="primary" data-k="all">Review all seams (R)</button>` +
+    seams.map((s, k) => `<button data-k="${k}" title="${esc(s.from)} into ${esc(s.to)}">Seam ${k + 1} at ${fmt(s.t)}</button>`).join('') +
+    `<button data-k="fix" title="Change the segment order and join again">Reorder and rejoin</button></div>`;
 }
 $('#seambar').addEventListener('click', e => {
   const k = e.target.dataset.k; if (k === undefined) return;
+  if (k === 'fix') return openRejoin();
   reviewSeams(k === 'all' ? undefined : +k);
 });
 
@@ -1112,14 +1119,22 @@ document.addEventListener('click', e => { if (e.target.tagName === 'BUTTON') e.t
 
 // ------------------------------------------------------------------ join segments
 let joinFiles = [];
+let rejoin = null;        // {path, order}: the joined video being redone, and its segment order when the dialog opened
 const JKEYS = ['vcodec', 'width', 'height', 'pix_fmt', 'acodec', 'sample_rate', 'channels'];
 function renderJoin(){
   const ref = joinFiles[0];
+  $('#jtitle').textContent = rejoin ? 'Reorder segments and rejoin' : 'Join segments into one video';
+  $('#jhelp').textContent = rejoin
+    ? `Segments of ${rejoin.name} in their current order. Seam N sits between segments N and N+1, so a jump at seam 2 means segment 2 or 3 is in the wrong place. Move them with the arrows, then rejoin.`
+    : 'Add the 30 minute downloads for one game. They join in the order shown with no re-encoding, so quality stays the same. The joined file saves next to the first segment, then opens here with its seams marked for review.';
+  $('#jrep').hidden = !rejoin;
+  $('#jGo').textContent = rejoin ? 'Rejoin and open' : 'Join and open';
   $('#jlist').innerHTML = joinFiles.map((f, i) => {
     const bad = ref && i > 0 && JKEYS.some(k => f[k] !== ref[k]);
     return `<div class="jrow" data-i="${i}">
       <span class="num">${i + 1}</span>
       <span class="nm" title="${esc(f.path)}">${esc(f.name)}</span>
+      ${rejoin && f.was != null && f.was !== i ? `<span class="small was">was ${f.was + 1}</span>` : ''}
       <span class="small">${fmt(f.duration)}, ${(f.size / 1e9).toFixed(2)} GB</span>
       ${bad ? '<span class="badge">format differs</span>' : ''}
       <button data-a="up" title="Move up">&uarr;</button><button data-a="down" title="Move down">&darr;</button><button data-a="rm" title="Remove">&times;</button>
@@ -1138,9 +1153,33 @@ async function joinAdd(){
   } catch (e) { alert(e.message); }
   renderJoin();
 }
-$('#btnJoin').onclick = () => { $('#joinp').hidden = false; renderJoin(); if (!joinFiles.length) joinAdd(); };
+$('#btnJoin').onclick = () => {
+  if (rejoin) { rejoin = null; joinFiles = []; }
+  $('#joinp').hidden = false; $('#jstat').textContent = ''; document.querySelector('.jprog>div').style.width = '0'; renderJoin(); if (!joinFiles.length) joinAdd();
+};
+// Reopen the join list for the video on screen, loaded with its segments in their current order.
+async function openRejoin(){
+  if (!info || !seams.length) return;
+  const dir = info.path.replace(/[^\\/]*$/, '');
+  const paths = segments.length ? segments : [seams[0].from, ...seams.map(s => s.to)].map(n => dir + n);
+  const found = [], missing = [];
+  for (const p of paths) {
+    try { found.push((await api('/api/probe_many', {paths: [p]})).files[0]); }
+    catch (e) { missing.push(p.replace(/^.*[\\/]/, '')); }
+  }
+  await saveNow();
+  rejoin = {path: info.path, name: info.name};
+  joinFiles = found.map((f, i) => ({...f, was: i}));
+  rejoin.order = joinFiles.map(f => f.path);
+  $('#jrepl').checked = true;
+  $('#joinp').hidden = false;
+  document.querySelector('.jprog>div').style.width = '0';
+  renderJoin();
+  $('#jstat').className = missing.length ? 'err' : 'small';
+  $('#jstat').textContent = missing.length ? `Could not find ${missing.join(', ')}. Click Add files to locate ${missing.length > 1 ? 'them' : 'it'}.` : '';
+}
 $('#jAdd').onclick = joinAdd;
-$('#jClear').onclick = () => { joinFiles = []; renderJoin(); };
+$('#jClear').onclick = () => { joinFiles = []; rejoin = null; renderJoin(); };
 $('#jClose').onclick = () => { $('#joinp').hidden = true; };
 $('#jlist').addEventListener('click', e => {
   const a = e.target.dataset.a; if (!a) return;
@@ -1151,7 +1190,11 @@ $('#jlist').addEventListener('click', e => {
 });
 $('#jGo').onclick = async () => {
   if (joinFiles.length < 2) return alert('Add at least two segments.');
-  try { await api('/api/join', {paths: joinFiles.map(f => f.path)}); pollJob(); }
+  const paths = joinFiles.map(f => f.path);
+  const replace = rejoin && $('#jrepl').checked ? rejoin.path : null;
+  if (rejoin && paths.join('\n') === rejoin.order.join('\n') && !confirm('The order has not changed. Rejoin anyway?')) return;
+  if (replace) { await saveNow(); v.pause(); }
+  try { await api('/api/join', {paths, replace}); pollJob(); }
   catch (e) { alert(e.message); }
 };
 
@@ -1191,19 +1234,20 @@ async function pollJob(startup){
   let j;
   try { j = await api('/api/export'); } catch (e) { setTimeout(pollJob, 1500); return; }
   const running = j.state === 'running';
-  if (startup === true) handledOutput = j.output;
+  const jobKey = j.output ? j.output + '|' + j.started : null;
+  if (startup === true) handledOutput = jobKey;
   ['#btnExport', '#btnRender', '#jGo', '#pExport'].forEach(id => $(id).disabled = running);
   const pct = (j.progress * 100).toFixed(1) + '%';
   const status = j.state === 'idle' ? '' : `${j.message}${running ? ` (${Math.round(j.progress * 100)}%, ${Math.round(j.elapsed)} s)` : ''}`;
-  const fresh = j.state === 'done' && j.output && j.output !== handledOutput;
+  const fresh = j.state === 'done' && j.output && jobKey !== handledOutput;
   if (j.kind === 'join') {
     $('#jstat').className = j.state === 'error' ? 'err' : 'small';
     $('#jstat').textContent = j.state === 'error' ? j.error : status;
     document.querySelector('.jprog>div').style.width = pct;
     if (fresh) {
-      handledOutput = j.output; joinFiles = []; $('#joinp').hidden = true;
+      handledOutput = jobKey; joinFiles = []; rejoin = null; $('#joinp').hidden = true;
       await openVideo(j.output);
-      flash('Joined. Press R to review the seams.');
+      flash(j.message + '. Press R to review the seams.');
     }
   } else {
     $('#btnCancel').hidden = !running;
@@ -1211,7 +1255,7 @@ async function pollJob(startup){
     $('#estat').textContent = status;
     if (j.state === 'error') $('#eout').innerHTML = `<div class="err">${esc(j.error || 'Unknown error')}</div>`;
     if (fresh) {
-      handledOutput = j.output;
+      handledOutput = jobKey;
       if (j.kind === 'preview') { $('#eout').innerHTML = ''; openPreview(j.output, j.message); }
       else {
         $('#eout').innerHTML = `<div class="small">Saved to ${esc(j.output)}</div>
